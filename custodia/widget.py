@@ -438,6 +438,10 @@ class CustodiaWidget:
         self.more_btn.config(text="⋯")
         self.close_btn = p.text(F_TITLE, DIM, tags=full)
         self.close_btn.config(text="✕")
+        lw = max(1, round(1.5 * self.s))
+        # minimize: shrink to the one-line compact bar (drawn, so it looks the same in any font)
+        self.min_btn = p.cv.create_line(0, 0, 1, 0, fill=DIM, width=lw, capstyle="round",
+                                        tags=full)
 
         # Alert banner (hidden until needed)
         self.banner_rect = round_rect(p.cv, 0, 0, 1, 1, int(6 * s), fill=BANNER_BG,
@@ -615,7 +619,13 @@ class CustodiaWidget:
         self.brand.place(pad, y)
         self.close_btn.place(W - pad - measure(F_TITLE, "✕"), y)
         cb = self.close_btn.bbox()
-        self.more_btn.place(cb[0] - int(8 * s) - measure((FONT, 11), "⋯"), y - int(3 * s))
+        icon = int(8 * s)
+        cy = (cb[1] + cb[3]) // 2 + int(1 * s)
+        mx1 = cb[0] - int(11 * s)
+        p.cv.coords(self.min_btn, mx1 - icon, cy, mx1, cy)
+        p.zone("minimize", (mx1 - icon - 4, cb[1] - 4, mx1 + 4, cb[3] + 4),
+               lambda e: self.toggle_compact(True), [(self.min_btn, DIM, TEXT)])
+        self.more_btn.place(mx1 - icon - int(10 * s) - measure((FONT, 11), "⋯"), y - int(3 * s))
         mb = self.more_btn.bbox()
         p.zone("close", (cb[0] - 4, cb[1] - 4, cb[2] + 4, cb[3] + 4),
                lambda e: self.close_clicked(), [(self.close_btn, DIM, TEXT)])
@@ -692,6 +702,9 @@ class CustodiaWidget:
         self.c_more.config(text="⋯")
         self.c_close = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
         self.c_close.config(text="✕")
+        # expand: back to the full widget (a small square, like a "restore" button)
+        self.c_expand = p.cv.create_line(0, 0, 1, 0, fill=DIM, width=max(1, round(1.3 * s)),
+                                         joinstyle="miter", tags=tags)
 
     def _layout_compact(self):
         p, s = self.panel, self.s
@@ -720,7 +733,14 @@ class CustodiaWidget:
         mb = self.c_more.bbox()
         p.zone("c_more", (mb[0] - 3, mb[1], mb[2] + 3, mb[3]), self._show_menu,
                [(self.c_more, DIM, TEXT)])
-        x = mb[2] + int(8 * s)
+        x = mb[2] + int(9 * s)
+        icon = int(8 * s)
+        cy = yb - lh // 2
+        p.cv.coords(self.c_expand, x, cy - icon // 2, x + icon, cy - icon // 2,
+                    x + icon, cy + icon // 2, x, cy + icon // 2, x, cy - icon // 2)
+        p.zone("c_expand", (x - 4, cy - icon // 2 - 4, x + icon + 4, cy + icon // 2 + 4),
+               lambda e: self.toggle_compact(False), [(self.c_expand, DIM, TEXT)])
+        x += icon + int(10 * s)
         self.c_close.place(x, yb)
         cb = self.c_close.bbox()
         p.zone("c_close", (cb[0] - 4, cb[1] - 4, cb[2] + 4, cb[3] + 4),

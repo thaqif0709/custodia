@@ -94,7 +94,7 @@ background; Custodia then shows up in captures again.
 | Top apps | Click the CPU or RAM row |
 | Quick scan / cancel | The button in the Protection row |
 | Open Windows Security | Click the ✓/✗ protection line |
-| Compact mode (one line) | *Compact mode* in the menu or the tray |
+| Compact mode (one line) | The `–` button in the title bar (the square button on the bar brings the full widget back), or *Compact mode* in the menu or the tray |
 | Hide to tray | `✕` — click the shield icon in the system tray to bring it back |
 | Exit | *Exit* in the menu, or *Exit Custodia* in the tray |
 
