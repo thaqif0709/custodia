@@ -6,6 +6,7 @@ and runs **virus/malware scans** with the Microsoft Defender engine already buil
 ![layout](docs/widget.png)
 
 - Live CPU, RAM, GPU and network usage with 60-second history graphs, plus free space per drive
+- CPU and GPU temperatures (see [Temperatures](#temperatures))
 - Click CPU or RAM to see the 5 apps using the most, grouped like Task Manager, with an End button
 - Protection status at a glance: Defender real-time protection, firewall, and virus-definition age
   (or the name of your third-party antivirus)
@@ -82,6 +83,20 @@ Defender should report one threat.
 
 Settings live in `%APPDATA%\Custodia\config.json`. "Start with Windows" adds a value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (no admin rights needed).
+
+## Temperatures
+
+- **GPU**: read directly on NVIDIA cards. AMD and Intel cards need LibreHardwareMonitor (below).
+- **CPU**: Windows doesn't let ordinary apps read the CPU's temperature sensor; doing it directly
+  needs admin rights and a kernel driver. Custodia doesn't install one. Instead:
+  - Install the free, open-source [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+    run it as administrator and leave it running (minimised is fine). Custodia reads its sensors
+    automatically, for both CPU and GPU, within a few seconds. OpenHardwareMonitor works too.
+  - Without it, Custodia shows the Windows ACPI thermal zone if your PC has one, marked with `~`.
+    That's often a motherboard zone rather than the CPU, so it's never used for alerts.
+- Colours: grey below 70 °C, amber up to 85 °C, red above. Alerts fire after 30 seconds at
+  `alert_cpu_temp` (90 °C) or `alert_gpu_temp` (87 °C).
+- *About temperatures…* in the menu shows which source Custodia is using.
 
 ## Auto-scan downloads
 

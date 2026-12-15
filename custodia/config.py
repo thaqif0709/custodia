@@ -21,6 +21,8 @@ DEFAULTS = {
     "alert_cpu": 95,        # % sustained for a minute
     "alert_ram": 90,        # % sustained for a minute
     "alert_disk_free": 10,  # % free on the Windows drive
+    "alert_cpu_temp": 90,   # deg C for 30 s (only with an accurate sensor source)
+    "alert_gpu_temp": 87,   # deg C for 30 s
     "last_scan": None,  # {"kind": str, "time": iso str, "result": str, "ok": bool}
 }
 

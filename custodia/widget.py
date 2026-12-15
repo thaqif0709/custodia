@@ -73,6 +73,16 @@ def _fmt_rate(bps: float) -> str:
     return f"{bps:.0f} B/s"
 
 
+def _temp_color(t: float) -> str:
+    return DIM if t < 70 else WARN if t < 85 else BAD
+
+
+def _fmt_temp(t, source="") -> str:
+    if t is None:
+        return ""
+    return f"{'~' if source == 'acpi' else ''}{t:.0f}\u00B0C"
+
+
 def _ago(iso: str) -> str:
     try:
         then = dt.datetime.fromisoformat(iso)
@@ -118,10 +128,12 @@ class MetricRow:
                 side="left", padx=(int(4 * s), 0))
         self.value = tk.Label(top, text="--", bg=PANEL, fg=TEXT, font=(FONT, 11, "bold"))
         self.value.pack(side="right")
+        self.extra = tk.Label(top, text="", bg=PANEL, fg=DIM, font=(FONT, 8, "bold"))
+        self.extra.pack(side="right", padx=(0, int(6 * s)))
         self.detail = tk.Label(self.frame, text="", bg=PANEL, fg=DIM, font=(FONT, 8), anchor="w")
         self.detail.pack(fill="x")
         self.canvas = None
-        self.targets = [self.frame, top, self.title, self.value, self.detail]
+        self.targets = [self.frame, top, self.title, self.value, self.extra, self.detail]
         self.targets += [w for w in top.winfo_children() if w not in self.targets]
         if graph:
             self.h = int(24 * s)
@@ -136,6 +148,9 @@ class MetricRow:
         if self.canvas is not None:
             self.history.append(float(graph_value or 0.0))
             self._draw()
+
+    def set_extra(self, text: str, color: str = DIM):
+        self.extra.config(text=text, fg=color)
 
     def _fit(self, text: str) -> str:
         """Trim text with an ellipsis so it never widens the widget."""
@@ -323,6 +338,8 @@ class CustodiaWidget:
         self._scan_detail = ""
         self._cpu_hot = 0.0
         self._stats = {}
+        self._temps = None
+        self._hot = {"cpu_temp": 0.0, "gpu_temp": 0.0}
         self.mascot = None
 
         self.gpu = GpuMonitor()
@@ -556,6 +573,7 @@ class CustodiaWidget:
                           command=self._toggle_startup,
                           state="normal" if startup.supported() else "disabled")
         m.add_separator()
+        m.add_command(label="About temperatures\u2026", command=self.temperature_help)
         m.add_command(label=f"About Custodia {__version__}", command=self._about)
         m.add_command(label="Exit", command=self.quit)
         self.menu = m
@@ -635,7 +653,9 @@ class CustodiaWidget:
             if v is None:
                 self.c_values[key].config(text="n/a", fg=DIM)
             else:
-                self.c_values[key].config(text=f"{v:.0f}%", fg=_level_color(v))
+                temp = st.get(key.lower() + "_temp")
+                text = f"{v:.0f}%" + (f" {temp:.0f}\u00B0" if temp is not None else "")
+                self.c_values[key].config(text=text, fg=_level_color(v))
         self.c_values["NET"].config(text=f"\u2193{_fmt_rate(st.get('down', 0))}", fg=TEXT)
         self.c_shield.config(fg=self.shield.cget("fg"))
 
@@ -675,9 +695,12 @@ class CustodiaWidget:
         self.tray.set_status(status)
         st = self._stats
         gpu = st.get("gpu")
-        tip = f"Custodia \u2013 CPU {st.get('cpu', 0):.0f}%  RAM {st.get('ram', 0):.0f}%"
+        ct = _fmt_temp(st.get("cpu_temp"), st.get("cpu_temp_src", ""))
+        gt = _fmt_temp(st.get("gpu_temp"))
+        tip = f"Custodia \u2013 CPU {st.get('cpu', 0):.0f}%{' ' + ct if ct else ''}  " \
+              f"RAM {st.get('ram', 0):.0f}%"
         if gpu is not None:
-            tip += f"  GPU {gpu:.0f}%"
+            tip += f"  GPU {gpu:.0f}%{' ' + gt if gt else ''}"
         problems = self.sec_status.problems if self.sec_status else []
         if problems:
             tip += "\n" + problems[0]
@@ -826,9 +849,13 @@ class CustodiaWidget:
             elapsed = int(time.time() - (self.scanner.started_at or time.time()))
             return (f"{scanner.LABELS[self.scanner.current]} running\u2026 "
                     f"{elapsed // 60:02d}:{elapsed % 60:02d}")
-        lines = [f"CPU {st.get('cpu', 0):.0f}%  \u00B7  RAM {st.get('ram', 0):.0f}%"]
+        ct = _fmt_temp(st.get("cpu_temp"), st.get("cpu_temp_src", ""))
+        gt = _fmt_temp(st.get("gpu_temp"))
+        lines = [f"CPU {st.get('cpu', 0):.0f}%{' ' + ct if ct else ''}  \u00B7  "
+                 f"RAM {st.get('ram', 0):.0f}%"]
         if st.get("gpu") is not None:
-            lines.append(f"GPU {st['gpu']:.0f}%  \u00B7  \u2193 {_fmt_rate(st.get('down', 0))}")
+            lines.append(f"GPU {st['gpu']:.0f}%{' ' + gt if gt else ''}  \u00B7  "
+                         f"\u2193 {_fmt_rate(st.get('down', 0))}")
         else:
             lines.append(f"\u2193 {_fmt_rate(st.get('down', 0))}")
         problems = self.sec_status.problems if self.sec_status else []
@@ -1097,6 +1124,8 @@ class CustodiaWidget:
         self._check_sustained("ram", vm.percent, float(self.cfg.get("alert_ram", 90)), interval_s)
 
         self._tick_gpu()
+        if self._ticks % 3 == 1:
+            self._tick_temps(3 * interval_s)
         self._tick_net()
         if self._ticks % 30 == 1:
             self._tick_disk()
@@ -1128,6 +1157,52 @@ class CustodiaWidget:
         elif g.mem_used is not None:
             mem = f" · {_fmt_gb(g.mem_used)} GB VRAM"
         self.rows["GPU"].set(f"{g.util:.0f}%", _level_color(g.util), name + mem, g.util)
+
+    def _tick_temps(self, elapsed_s):
+        t = self._temps = self.gpu.temps()
+        self._stats["cpu_temp"] = t.cpu
+        self._stats["gpu_temp"] = t.gpu
+        self._stats["cpu_temp_src"] = t.cpu_source
+        if t.cpu is not None:
+            self.rows["CPU"].set_extra(_fmt_temp(t.cpu, t.cpu_source), _temp_color(t.cpu))
+        else:
+            self.rows["CPU"].set_extra("")
+        if t.gpu is not None:
+            self.rows["GPU"].set_extra(_fmt_temp(t.gpu), _temp_color(t.gpu))
+        else:
+            self.rows["GPU"].set_extra("")
+        # "running hot" alerts, only from real sensors (the ACPI zone is too rough to trust)
+        checks = [("gpu_temp", t.gpu, float(self.cfg.get("alert_gpu_temp", 87)), "GPU")]
+        if t.cpu_source == "lhm":
+            checks.append(("cpu_temp", t.cpu, float(self.cfg.get("alert_cpu_temp", 90)), "CPU"))
+        for key, temp, limit, label in checks:
+            if temp is not None and temp >= limit:
+                before = self._hot[key]
+                self._hot[key] += elapsed_s
+                if before < 30 <= self._hot[key]:
+                    self._alert(key, f"{label} running hot: {temp:.0f}\u00B0C",
+                                "Check that the fans and vents aren't blocked, and close "
+                                "heavy apps you don't need.", cooldown=ALERT_COOLDOWN)
+            elif temp is None or temp < limit - 5:
+                self._hot[key] = 0.0
+
+    def temperature_help(self):
+        t = self._temps
+        src = {"lhm": "LibreHardwareMonitor / OpenHardwareMonitor (accurate)",
+               "acpi": "Windows thermal zone (approximate, shown with ~)",
+               "nvml": "NVIDIA driver (accurate)"}
+        cpu = src.get(t.cpu_source, "not available") if t else "checking\u2026"
+        gpu = src.get(t.gpu_source, "not available") if t else "checking\u2026"
+        self._dialog(messagebox.showinfo, "Temperatures",
+                     f"CPU temperature: {cpu}\nGPU temperature: {gpu}\n\n"
+                     "Windows doesn't let ordinary apps read the CPU's temperature sensor. "
+                     "For accurate CPU (and AMD/Intel GPU) temperatures, install the free, "
+                     "open-source LibreHardwareMonitor, run it as administrator and leave it "
+                     "running (minimised is fine). Custodia picks its readings up "
+                     "automatically within a few seconds.\n\n"
+                     "Without it, Custodia shows the Windows thermal zone if your PC has one. "
+                     "That's often a motherboard zone rather than the CPU itself, so it's "
+                     "marked with ~ and never used for alerts.")
 
     def _tick_net(self):
         try:
