@@ -20,15 +20,15 @@ THEMES = {
     ),
     # soft pink and cute (knight kitten)
     "sakura": dict(
-        TEXT="#5b2340", DIM="#94597a", HINT="#b8849f", GRID="#eab3c9",
-        BTN_BG="#ffd6e5", BTN_EDGE="#f08fb4", BTN_HOVER="#ffc4da",
-        BANNER_BG="#ffc9d6", BANNER_EDGE="#e8577f",
-        GOOD="#1fa776", WARN="#d97a06", BAD="#e0365e", PANEL="#fde4ee", BG="#fbd9e6",
-        ACCENTS={"CPU": "#ec4f93", "RAM": "#9b5de5", "GPU": "#20a99a", "NET": "#3a8ee6",
-                 "DISK": "#e0812c"},
-        glass=dict(TINT=(255, 222, 235), TINT_ALPHA=0.66, FALLBACK_BASE=(252, 214, 229),
+        TEXT="#3f1029", DIM="#6e3352", HINT="#7a4462", GRID="#e29bb9",
+        BTN_BG="#ffd0e2", BTN_EDGE="#d9668f", BTN_HOVER="#ffbcd5",
+        BANNER_BG="#ffc2d2", BANNER_EDGE="#cf3d68",
+        GOOD="#0a6c48", WARN="#8f4d00", BAD="#ad173b", PANEL="#fde4ee", BG="#fbd9e6",
+        ACCENTS={"CPU": "#a81b5c", "RAM": "#5f26ad", "GPU": "#06685d", "NET": "#15539e",
+                 "DISK": "#92470a"},
+        glass=dict(TINT=(255, 226, 237), TINT_ALPHA=0.9, FALLBACK_BASE=(252, 214, 229),
                    FALLBACK_BG="#fcd6e5", BORDER=(255, 255, 255), BORDER_GAIN=2.6,
-                   SHEEN=40),
+                   SHEEN=34),
     ),
     # dark glass, neon edges (mecha spider)
     "neon": dict(

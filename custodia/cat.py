@@ -12,7 +12,7 @@ Moods:
   wander  - strolls to a random spot, stops and does knightly things: salutes, polishes the
             blade, practises a few swings, rests the sword point on the ground and leans on
             it, fixes its bow, yawns, sits down with the sword across its lap (and naps if
-            nothing happens)
+            nothing happens), or stands braced in a hard wind with its cape flapping
   patrol  - a scan is running: marches with the softly glowing sword held out
   stare   - CPU is very busy: stands guard, sword upright, and stares at you
   run     - an alert fired: charges across the screen, sword raised, with a speech bubble
@@ -73,6 +73,8 @@ BLADE_SH = "#aab4c2"
 GLOW = "#59d2ff"
 GLOW_HI = "#c9f1ff"
 SPARK = "#ffd75e"
+WIND = "#cfdbe6"           # faint streaks in the windswept idle
+LEAF = "#9cc46a"
 
 ZOOM = 1.25               # model units -> pixels at scale 1
 DRAG_MODES = ("held", "fall", "land")
@@ -84,10 +86,10 @@ LAND_QUIPS = ("Hmph.", "Rude.", "I meant to do that.", "A knight always lands on
               "No treats for you.")
 
 # ---- skeleton (model units: x forward, y up from the ground) ----
-HIP_Y = 17.0              # standing hip height; the body pivots at the hip
-THIGH, SHIN = 8.5, 9.0    # short stubby legs
+HIP_Y = 20.0              # standing hip height; the body pivots at the hip
+THIGH, SHIN = 7.2, 11.2   # short stubby legs; the long shin shows off the greave
 TOE = 7.0                 # ankle to boot tip
-WALK_STRIDE, RUN_STRIDE = 23.0, 48.0
+WALK_STRIDE, RUN_STRIDE = 25.0, 52.0
 WALK_DUTY, RUN_DUTY = 0.62, 0.36
 UPPER, FORE = 7.5, 7.5    # arm bones
 REACH = UPPER + FORE - 0.3
@@ -130,15 +132,15 @@ POSE = dict(
     sgx=GRIP[0], sgy=GRIP[1], sang=GRIP[2],  # sword grip (from the near shoulder) and angle
     fhx=1.0, fhy=-12.0, fbl=1.0, fbd=-1.6, fbow=0.0,   # other paw: on the sword by default
     tlift=4.0, tcurl=88.0, tswish=9.0, tfreq=1.7, tpuff=0.0,
-    cape=0.0, bowwig=0.0, glow=0.0, fluff=0.0,
+    cape=0.0, bowwig=0.0, glow=0.0, fluff=0.0, wind=0.0, stag=0.0,
 )
 FAST = dict(lid=20.0, mouth=13.0, sgx=13.0, sgy=13.0, sang=13.0, fbd=20.0, ear=13.0, lx=10.0,
-            ly=10.0, gx=12.0, gy=12.0, bowwig=20.0, tongue=14.0, fbow=10.0, fbl=10.0)
+            ly=10.0, gx=12.0, gy=12.0, bowwig=20.0, tongue=14.0, fbow=10.0, fbl=10.0, stag=22.0)
 IDLES = (("look", 3.0), ("salute", 2.0), ("polish", 2.0), ("swings", 1.6), ("lean", 2.2),
-         ("bow", 1.6), ("yawn", 1.2), ("sit", 2.2))
+         ("bow", 1.6), ("yawn", 1.2), ("sit", 2.2), ("windswept", 2.6))
 IDLE_SECONDS = dict(look=(2.5, 5.0), salute=(3.3, 3.3), polish=(6.2, 6.2), swings=(3.7, 3.7),
                     lean=(5.0, 8.0), bow=(3.5, 3.5), yawn=(2.8, 2.8), sit=(5.0, 9.0),
-                    nap=(18.0, 34.0))
+                    nap=(18.0, 34.0), windswept=(4.5, 7.0))
 NAP_AFTER = 75.0          # seconds of peace and quiet before it may doze off
 LAND_END = 4.7
 
@@ -250,6 +252,8 @@ class Cat:
         self.p = dict(POSE)
         self.runb = 0.0         # 0 = walking gait, 1 = running gait
         self.shake = 0.0        # shaking itself off
+        self.gust = 0.0         # how hard the wind is blowing right now (windswept idle)
+        self._stag_t0 = -10.0   # last time a gust made it stagger
         self.tail = self.tail_v = 0.0     # tail / cape spring (degrees) and its speed
         self._bob_prev = 0.0
         self._vel_prev = 0.0
@@ -730,6 +734,7 @@ class Cat:
         hipx, hipy = sk["hip"]
         shake = 0.0
         rate = 9.0
+        wind_gust = 0.0
         # idle life: the head wanders a little and the tail swishes
         s = math.sin(now * 0.8)
         look = 0.42 + 0.3 * math.copysign(_smooth(abs(s) * 1.5), s)
@@ -821,6 +826,32 @@ class Cat:
                 g["hoy"], g["ly"], g["roll"] = POSE["hoy"] + 1.5 * w, 0.5 * w, 3 * w
                 g["lean"] = -5 * w
                 g["tlift"] = 16 + 35 * w
+            elif idle == "windswept":
+                # a hard wind from the front: braced behind the sword, cape streaming out behind
+                w = _env(it, 0.2, self.until - self.stand_t0 - 0.1, 0.7, 0.7)
+                gust = 0.58 + 0.34 * math.sin(1.9 * it) + 0.24 * math.sin(3.1 * it + 1.0) \
+                    + 0.14 * math.sin(5.3 * it + 2.0)
+                gust = max(0.0, min(1.25, gust)) * w
+                if gust > 1.0 and it - self._stag_t0 > 2.0 and w > 0.9:
+                    self._stag_t0 = it       # the strongest gusts push it back half a step
+                st = it - self._stag_t0
+                stag = math.sin(math.pi * st / 0.4) if 0 <= st < 0.4 else 0.0
+                wind_gust = gust
+                g["wind"], g["stag"] = w, stag
+                g["wide"] = w
+                g["lean"] = (5 + 3.5 * gust) * w - 5 * stag + 1.2 * gust * math.sin(it * 7.0)
+                g["hoy"] = POSE["hoy"] - 1.4 * w - 0.6 * gust
+                g["hox"] = POSE["hox"] - 1.0 * stag
+                g["lx"], g["ly"], g["gy"] = 0.3, -0.3 * w, -0.2 * w
+                g["lid"], g["slant"] = 0.1 + (0.3 + 0.2 * gust) * w, 0.2 + 0.35 * w
+                g["ear"] = (0.3 + 0.3 * gust) * w
+                g["roll"] = -2.5 * w - 2 * stag
+                g["sang"] = G2 + 2.0 * gust * math.sin(it * 6.0) - 3 * stag
+                g["cape"] = -(36 + 30 * gust) * w
+                g["bowwig"] = 0.5 * gust * math.sin(it * 19.0)
+                g["fluff"] = 0.5 * w
+                if stag > 0.3:
+                    g["mouth"] = 0.2
             elif idle in ("sit", "nap"):
                 w = _smooth(it / 0.6) * _smooth((self.until - now) / 0.6)
                 lap(w)
@@ -977,6 +1008,7 @@ class Cat:
         for key, goal in g.items():
             p[key] += (goal - p[key]) * min(1.0, dt * FAST.get(key, rate))
         self.shake += (shake - self.shake) * min(1.0, dt * 14)
+        self.gust += (wind_gust - self.gust) * min(1.0, dt * 12)
 
         # tail and cape: a loose spring kicked by the body's bounce and by speeding up/slowing
         bob = self._bob()
@@ -1056,14 +1088,14 @@ class Cat:
         if self.mode == "fall":
             f = now * 14 + (0.0 if near else 2.3)
             if self.spin_len > 0:      # tucked up for the twist
-                return hx + (5 if near else -3) + 2 * math.sin(f), hy - 10 + 2 * math.cos(f), 0.6
+                return hx + (5 if near else -3) + 2 * math.sin(f), hy - 12 + 2 * math.cos(f), 0.6
             if near:
-                return hx + 8 + 3 * math.sin(f), hy - 13 + 3 * math.cos(f), math.radians(15 + 25 * math.sin(f))
-            return hx - 7 + 3 * math.sin(f), hy - 12 + 3 * math.cos(f), math.radians(50 + 25 * math.sin(f))
+                return hx + 8 + 3 * math.sin(f), hy - 16 + 3 * math.cos(f), math.radians(15 + 25 * math.sin(f))
+            return hx - 7 + 3 * math.sin(f), hy - 15 + 3 * math.cos(f), math.radians(50 + 25 * math.sin(f))
         f = 2 * math.pi * self.kick_ph + (0.0 if near else math.pi)
         a = self.kick_amp
         jx = hx + (1.5 if near else -0.5) + a * 6.5 * math.sin(f) + self.dir * self.lag
-        jy = hy - 15.0 + a * 5.0 * max(0.0, math.cos(f)) ** 1.5
+        jy = hy - 18.0 + a * 5.0 * max(0.0, math.cos(f)) ** 1.5
         return jx, jy, math.radians(62 + 22 * a * math.sin(f + 1.0))
 
     # ---------- drawing ----------
@@ -1196,39 +1228,64 @@ class Cat:
             fxx = hipx + _lerp(stand_x, gx, amp)
             fyy = amp * gy
             th = math.radians(amp * toes)
-            tipx, tipy = fxx + 4.8, fyy + 2.7
+            tipx, tipy = fxx + 4.8, fyy + 3.0
             jx, jy = tipx - TOE * math.cos(th), tipy + TOE * math.sin(th)
+            if not near and p["stag"] > 0.01:    # a braced half-step back in a gust
+                jx, jy = jx - 2.2 * p["stag"], jy + 2.8 * p["stag"]
+                th += 0.3 * p["stag"]
             st = p["sit"]
             if st > 0.001:            # sitting: legs out in front, toes up
-                sjx, sjy = hipx + (14.0 if near else 15.5), 3.6 + (0.0 if near else 0.6)
+                sjx, sjy = hipx + (15.5 if near else 17.0), 3.9 + (0.0 if near else 0.6)
                 jx, jy = _lerp(jx, sjx, st), _lerp(jy, sjy, st)
                 th = _lerp(th, math.radians(-62 + 5 * math.sin(now * 1.4 + (0 if near else 1.5))), st)
             if dg > 0.001:
                 djx, djy, dth = self._dangle_foot(near, hx, hy, now)
                 jx, jy, th = _lerp(jx, djx, dg), _lerp(jy, djy, dg), _lerp(th, dth, dg)
             ct, st_ = math.cos(th), math.sin(th)
-            tip_ = (jx + TOE * ct, jy - TOE * st_)
             kx, ky = _ik(hx, hy, jx, jy, THIGH, SHIN, 1)
-            parts = (
-                (_taper((hx, hy), (kx, ky), 9.4, 8.2), fur),
-                (_taper((kx, ky), (jx, jy), 8.6, 7.4), steel),            # greave
-                (_circle(jx, jy, 3.9, 10), steel),                          # heel
-                (_taper((jx - 0.8 * ct, jy + 0.8 * st_), tip_, 7.8, 5.2), steel),   # sabaton
-                (_circle(tip_[0] - 0.2 * ct, tip_[1] + 0.2 * st_, 2.7, 8), steel),
-                (_circle(kx, ky, 4.1, 10), steel),                          # knee cop
-            )
-            for pts, _ in parts:
-                poly(pts, OUT, width=2.0)
-            for pts, tone in parts:
-                poly(pts, tone, outline="")
+
+            def F(a, b):
+                """Foot frame: a along the sole towards the toe, b up from the ankle joint."""
+                return jx + a * ct + b * st_, jy - a * st_ + b * ct
+
+            dk = STEEL_DK if near else STEEL_SH
+            poly(_taper((hx, hy), (kx, ky), 9.4, 8.0), fur)
+            # greave: a rounded shin plate, wider at the calf
+            sx_, sy_ = (jx - kx) / SHIN, (jy - ky) / SHIN
+            nx_, ny_ = sy_, -sx_                                   # towards the front of the shin
+            if nx_ < 0:
+                nx_, ny_ = -nx_, -ny_
+            g0 = (kx + sx_ * 1.0, ky + sy_ * 1.0)
+            g1 = (jx - sx_ * 0.3, jy - sy_ * 0.3)
+            gm = (_lerp(g0[0], g1[0], 0.4), _lerp(g0[1], g1[1], 0.4))
+            poly([(g0[0] - nx_ * 4.0, g0[1] - ny_ * 4.0), (gm[0] - nx_ * 4.9, gm[1] - ny_ * 4.9),
+                  (g1[0] - nx_ * 3.4, g1[1] - ny_ * 3.4), (g1[0] + nx_ * 3.6, g1[1] + ny_ * 3.6),
+                  (gm[0] + nx_ * 4.4, gm[1] + ny_ * 4.4), (g0[0] + nx_ * 4.2, g0[1] + ny_ * 4.2)], steel)
             if near:
-                line([(kx + 1.8, ky - 3.2), (jx + 2.2, jy + 2.4)], STEEL_HI, 1.2)
-                for f in (0.3, 0.62):   # sabaton plates
-                    qx, qy = _lerp(jx, tip_[0], f), _lerp(jy, tip_[1], f)
-                    line([(qx + 2.6 * st_, qy + 2.6 * ct), (qx - 2.4 * st_, qy - 2.4 * ct)], STEEL_DK, 0.8)
-                line([(tip_[0] - 2.2 * ct + 1.8 * st_, tip_[1] + 2.2 * st_ + 1.8 * ct),
-                      (tip_[0] + 0.4 * ct + 1.5 * st_, tip_[1] - 0.4 * st_ + 1.5 * ct)], STEEL_HI, 1.0)
-                poly(_circle(kx, ky, 1.1, 6), STEEL_DK, outline="")
+                poly([(gm[0] - nx_ * 4.4, gm[1] - ny_ * 4.4), (g1[0] - nx_ * 3.0, g1[1] - ny_ * 3.0),
+                      (g1[0] - nx_ * 1.2, g1[1] - ny_ * 1.2), (g0[0] - nx_ * 1.8, g0[1] - ny_ * 1.8),
+                      (g0[0] - nx_ * 3.6, g0[1] - ny_ * 3.6)], STEEL_SH, outline="")   # calf in shade
+                line([(g0[0] + nx_ * 2.4 + sx_ * 2.2, g0[1] + ny_ * 2.4 + sy_ * 2.2),
+                      (g1[0] + nx_ * 2.0 - sx_ * 2.4, g1[1] + ny_ * 2.0 - sy_ * 2.4)], STEEL_HI, 1.3)
+            # sabaton: heel, instep, overlapping lames and a rounded, slightly pointed toe cap
+            poly([F(-4.3, -3.0), F(-4.6, 0.6), F(-3.6, 4.0), F(0.8, 4.3), F(3.4, 3.2), F(6.2, 2.1),
+                  F(8.6, 0.5), F(9.6, -1.4), F(8.8, -3.0)], steel)
+            poly([F(-4.3, -3.0), F(-4.3, -1.7), F(9.4, -1.7), F(8.8, -3.0)], dk, outline="")   # sole
+            line([F(0.8, 4.0), F(2.2, 1.0), F(2.0, -1.6)], dk, 0.8, smooth=True)   # lames
+            line([F(3.8, 2.8), F(5.0, 0.6), F(4.8, -1.6)], dk, 0.8, smooth=True)
+            poly(_circle(jx - 0.6 * ct, jy + 0.8, 2.1, 8), steel)                # ankle plate
+            # knee cop with a little fan on the outer side
+            poly([(kx + nx_ * 2.0 - sx_ * 2.8, ky + ny_ * 2.0 - sy_ * 2.8),
+                  (kx + nx_ * 6.8 - sx_ * 1.4, ky + ny_ * 6.8 - sy_ * 1.4),
+                  (kx + nx_ * 6.2 + sx_ * 2.2, ky + ny_ * 6.2 + sy_ * 2.2),
+                  (kx + nx_ * 2.0 + sx_ * 2.8, ky + ny_ * 2.0 + sy_ * 2.8)], steel)
+            poly(_circle(kx, ky, 3.9, 10), steel)
+            if near:
+                line([F(6.4, 1.6), F(7.3, -0.2), F(7.1, -1.6)], dk, 0.8, smooth=True)  # toe cap
+                line([F(7.4, 0.7), F(8.6, -0.5)], STEEL_HI, 1.1)
+                poly(_circle(kx, ky, 1.0, 6), dk, outline="")                    # rivet
+                line([(g0[0] - nx_ * 3.6 + sx_ * 1.6, g0[1] - ny_ * 3.6 + sy_ * 1.6),
+                      (g0[0] + nx_ * 3.8 + sx_ * 1.6, g0[1] + ny_ * 3.8 + sy_ * 1.6)], dk, 0.8)  # rim
 
         # ---- back to front ----
         arm(sf, fh, False, 1 if far_front else 0)
@@ -1247,13 +1304,40 @@ class Cat:
             y = cry + cdy * along + cny * across
             return crx + cdx * along + cnx * across, max(y, 1.2) if grounded else y
 
-        hem0, hemm, hem1 = C(cl + flut, -12.5), C(cl - 2.0, -2.5 + flut), C(cl + 1.0 - flut, 7.0)
-        top0, top1 = B([(-1.5, 23.0)])[0], B([(-10.0, 16.0)])[0]
-        cape = [top0, C(9, -8.0), hem0, C(cl - 1.2, -7.5), hemm, C(cl - 1.0, 2.5), hem1, C(10, 5.5), top1]
-        poly(cape, CAPE)
-        poly([C(4, -1.5), C(10, -3.5), C(cl - 3.0, -2.5 + flut), hem1, C(10, 5.2), top1], CAPE_SH,
-             outline="")
-        line([C(7, -5.5), C(cl * 0.55, -8.0), C(cl - 3.5, -8.5)], CAPE_SH, 1.2, smooth=True)
+        wind = p["wind"]
+        if wind > 0.3:
+            # windswept: the cape streams out and ripples, a wave running from collar to hem
+            gs = self.gust
+            wt = now - self.stand_t0
+            L = cl + 5.0 * wind
+            amp_w = (1.6 + 3.6 * gs) * wind
+            om = 15.0 + 7.0 * gs
+            upper, lower, mid = [], [], []
+            for i in range(7):
+                f = i / 6
+                wave = amp_w * f * math.sin(om * wt - 5.2 * f)
+                flap = amp_w * 0.55 * f * f * math.sin(om * 1.7 * wt - 9.0 * f + 1.0)   # hem flutter
+                hw = 4.6 + 7.4 * f ** 0.8
+                lift = -3.0 * gs * f * f          # billows up in the gusts
+                upper.append(C(L * f, wave + flap - hw * 0.55 + lift))
+                lower.append(C(L * f * (0.93 + 0.05 * math.sin(om * wt - 4 * f)), wave - flap + hw + lift))
+                mid.append(C(L * f, wave + hw * 0.3 + lift))
+            top0, top1 = B([(-1.5, 23.0)])[0], B([(-10.0, 15.0)])[0]
+            upper[0], lower[0] = top0, top1
+            hem = C(L + 1.5 + 1.5 * math.sin(om * 1.7 * wt), amp_w * math.sin(om * wt - 5.2) + 2.0 - 3.0 * gs)
+            poly(upper + [hem] + lower[::-1], CAPE, smooth=True)
+            poly(mid[1:] + lower[:0:-1], CAPE_SH, outline="", smooth=True)
+            line(upper[2:6], CAPE_SH, 1.1, smooth=True)
+            line([mid[3], lower[4], lower[5]], CAPE, 1.2, smooth=True)
+        else:
+            hem0, hemm, hem1 = C(cl + flut, -12.5), C(cl - 2.0, -2.5 + flut), C(cl + 1.0 - flut, 7.0)
+            top0, top1 = B([(-1.5, 23.0)])[0], B([(-10.0, 16.0)])[0]
+            cape = [top0, C(9, -8.0), hem0, C(cl - 1.2, -7.5), hemm, C(cl - 1.0, 2.5), hem1, C(10, 5.5),
+                    top1]
+            poly(cape, CAPE)
+            poly([C(4, -1.5), C(10, -3.5), C(cl - 3.0, -2.5 + flut), hem1, C(10, 5.2), top1], CAPE_SH,
+                 outline="")
+            line([C(7, -5.5), C(cl * 0.55, -8.0), C(cl - 3.5, -8.5)], CAPE_SH, 1.2, smooth=True)
 
         poly(B(PELVIS), FUR)
         leg(0.0, True)
@@ -1294,7 +1378,8 @@ class Cat:
                 line([(bx1, by1), (bx1 + 3 * math.cos(a_), by1 + 3 * math.sin(a_))], SPARK, 1.2)
 
         self._draw_head(poly, line, head, roll, fx, fy, now)
-        self._draw_bow(poly, line, bow_at, roll + BOW_TILT + 12 * p["bowwig"])
+        self._draw_bow(poly, line, bow_at, roll + BOW_TILT + 12 * p["bowwig"],
+                       p["wind"] * (0.4 + 0.6 * self.gust), now)
         if far_front:
             arm(sf, fh, False, 2)
 
@@ -1400,6 +1485,25 @@ class Cat:
                     poly(_star(hipx + 1 + sd * 4 + rr * math.cos(a_), 2 + rr * math.sin(a_) * 0.8,
                                2.6 * (1 - de / 0.6) + 0.4, now * 6 + i), SPARK, outline="", raw=True)
 
+        # wind streaks and a leaf blowing past (windswept idle)
+        if wind > 0.5:
+            gs = self.gust
+            wt = now - self.stand_t0
+            for i, (yy, per, ph0) in enumerate(((24.0, 0.9, 0.0), (49.0, 1.15, 0.45), (70.0, 0.8, 0.7))):
+                u = (wt / per + ph0) % 1.0
+                if gs > 0.5 and u < 0.8:
+                    x0 = 66 - 150 * u
+                    ln = 9 + 9 * gs
+                    y0 = yy + 2 * math.sin(u * 6 + i)
+                    c.create_line(T([(x0, y0), (x0 - ln * 0.5, y0 + 0.8), (x0 - ln, y0)], raw=True),
+                                  fill=WIND, width=max(1, 0.9 * k), smooth=True)
+            u = (wt / 2.1 + 0.3) % 1.0
+            lx_, ly_ = 70 - 150 * u, 30 + 16 * math.sin(u * 9) + 10 * u
+            la = math.radians(wt * 400)
+            ca_, sa_ = math.cos(la) * 3.2, math.sin(la) * 3.2
+            poly([(lx_ - ca_, ly_ - sa_), (lx_ - sa_ * 0.45, ly_ + ca_ * 0.45), (lx_ + ca_, ly_ + sa_),
+                  (lx_ + sa_ * 0.45, ly_ - ca_ * 0.45)], LEAF, raw=True)
+
         # dreaming
         if mode == "stand" and self.idle == "nap" and now - self.stand_t0 > 2.5 \
                 and now < self.until - 1.0:
@@ -1466,7 +1570,13 @@ class Cat:
             poly(place([(bx + x, 11.0 + y) for x, y in inner]), EAR_PINK, outline="", smooth=True)
             poly(place([(bx + x, 11.0 + y) for x, y in tuft]), FUR_HI, outline="")
         fl = 1 + 0.04 * p["fluff"]
-        poly(place([(x * fl, y * fl) for x, y in HEAD_SHAPE]), FUR)
+        ruf = p["wind"] * (0.25 + 0.6 * self.gust)
+        if ruf > 0.02:                   # long fur ruffling in the wind, swept back a little
+            poly(place([(x * fl - ruf * (0.5 + 0.9 * math.sin(now * 21 + i * 1.3)) * (abs(x) / HEAD_RX),
+                         y * fl + ruf * 0.5 * math.sin(now * 17 + i * 2.1))
+                        for i, (x, y) in enumerate(HEAD_SHAPE)]), FUR)
+        else:
+            poly(place([(x * fl, y * fl) for x, y in HEAD_SHAPE]), FUR)
         poly(place(HEAD_SHADE), FUR_SH, outline="")                # the one shadow tone
         # lighter fur on the brow, darker tabby marks on the forehead
         poly(place(_ellipse(fx * 0.8, 9.2, 9.5, 4.6, 0, 14)), FUR_HI, outline="")
@@ -1545,13 +1655,19 @@ class Cat:
                      FUR_DARK, 0.6)
 
     @staticmethod
-    def _draw_bow(poly, line, at, ang):
-        """The pink satin bow on top of the head, next to one ear."""
+    def _draw_bow(poly, line, at, ang, wind=0.0, now=0.0):
+        """The pink satin bow on top of the head, next to one ear. Its ribbon tails
+        stream out behind and flutter in a wind."""
         def place(pts):
             return [(at[0] + x * BOW_SIZE, at[1] + y * BOW_SIZE) for x, y in _rotate(pts, ang + 10)]
         for sgn in (-1, 1):                                                  # ribbon tails
-            poly(place([(sgn * 0.8, -0.8), (sgn * 3.4, -7.4), (sgn * 4.6, -5.8), (sgn * 6.0, -6.6),
-                        (sgn * 3.2, -0.6)]), BOW_SH)
+            tails = place([(sgn * 0.8, -0.8), (sgn * 3.4, -7.4), (sgn * 4.6, -5.8), (sgn * 6.0, -6.6),
+                           (sgn * 3.2, -0.6)])
+            if wind > 0.02:
+                fl = math.sin(now * 23 + sgn)
+                tails[1:4] = [(x - wind * (4.6 + 1.2 * fl + sgn), y + wind * (2.2 + 1.6 * fl))
+                              for x, y in tails[1:4]]
+            poly(tails, BOW_SH)
         for sgn in (-1, 1):
             loop = [(sgn * 0.8, 1.0), (sgn * 5.0, 5.0), (sgn * 8.6, 3.8), (sgn * 9.0, -0.8),
                     (sgn * 6.8, -3.6), (sgn * 1.0, -1.2)]
