@@ -9,6 +9,8 @@ and runs **virus/malware scans** with the Microsoft Defender engine already buil
 - Click CPU or RAM to see the 5 apps using the most, grouped like Task Manager, with an End button
 - Protection status at a glance: Defender real-time protection, firewall, and virus-definition age
   (or the name of your third-party antivirus)
+- Auto-scan downloads: every new file or unzipped folder in Downloads is scanned with Defender
+  as soon as it finishes downloading
 - Alerts (Windows notification + banner in the widget) when CPU or RAM stays high for a minute,
   the Windows drive is almost full, or protection is switched off
 - GPU: NVIDIA via NVML (usage + VRAM), or AMD/Intel/NVIDIA via the Windows GPU counters Task Manager uses
@@ -76,6 +78,21 @@ Defender should report one threat.
 
 Settings live in `%APPDATA%\Custodia\config.json`. "Start with Windows" adds a value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (no admin rights needed).
+
+## Auto-scan downloads
+
+Custodia checks your Downloads folder every 3 seconds. When a new file has finished downloading
+(browser temp files like `.crdownload` and `.part` are skipped, and the file must stop changing),
+it asks Defender to scan it. Clean files get a green "Download checked" line and a ✓ from the
+ostrich; a threat gets a notification, the ostrich sprints, and Windows Security opens.
+
+- Files that were already in Downloads when Custodia started are not rescanned.
+- Defender's real-time protection usually catches bad downloads first. This is a second,
+  visible check; if Defender removed the file before Custodia got to it, Defender's own
+  notification is the one you'll see.
+- Download scans run separately from manual scans, so they never wait for a full scan.
+- Turn it off with *Auto-scan downloads* in the menu, or pick another folder with
+  *Downloads folder to watch…*.
 
 ## Alerts
 

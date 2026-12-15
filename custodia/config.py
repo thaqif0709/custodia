@@ -12,6 +12,8 @@ DEFAULTS = {
     "interval_ms": 1000,
     "mascot": True,
     "mascot_size": 1.0,
+    "auto_scan_downloads": True,
+    "downloads_dir": None,  # None = Windows' Downloads folder
     "alerts": True,
     "alert_cpu": 95,        # % sustained for a minute
     "alert_ram": 90,        # % sustained for a minute

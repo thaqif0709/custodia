@@ -141,6 +141,8 @@ class Mascot:
         self.cpu_high = False
         self.alarm_until = 0.0
         self.alarm_text = ""
+        self.say_until = 0.0
+        self.say_text = ""
         self.hidden = False
         self.alive = True
         self._last = time.monotonic()
@@ -153,6 +155,11 @@ class Mascot:
     def alarm(self, text: str, seconds: float = 5.0):
         self.alarm_text = text
         self.alarm_until = time.monotonic() + seconds
+
+    def say(self, text: str, seconds: float = 4.0):
+        """Show a speech bubble without changing what the ostrich is doing."""
+        self.say_text = text
+        self.say_until = time.monotonic() + seconds
 
     def close(self):
         self.alive = False
@@ -346,6 +353,8 @@ class Mascot:
         text = None
         if self.alarm_until > now and self.alarm_text:
             text = self.alarm_text
+        elif self.say_until > now and self.say_text:
+            text = self.say_text
         elif self.hover:
             text = self.app.mascot_stats()
         elif self.mode == "stare":

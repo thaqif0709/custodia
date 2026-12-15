@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox
 import psutil
 
 from custodia import __version__, config, notify, scanner, security, startup
+from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.gpu import GpuMonitor
 from custodia.mascot import Mascot
 from custodia.processes import ProcessSampler, end_app
@@ -326,6 +327,9 @@ class CustodiaWidget:
 
         self.gpu = GpuMonitor()
         self.scanner = scanner.DefenderScanner()
+        self.dl_scanner = scanner.DefenderScanner()  # separate, so downloads never wait on a full scan
+        self.dl_queue = deque()
+        self.dl_watcher = None
         psutil.cpu_percent(None)  # prime the counter
         self.cores = psutil.cpu_count(logical=False) or "?"
         self.threads = psutil.cpu_count(logical=True) or "?"
@@ -429,6 +433,8 @@ class CustodiaWidget:
         self.security = security.SecurityMonitor(lambda st: self.ui(lambda: self._apply_security(st)))
         if self.cfg.get("mascot", True):
             self._start_mascot()
+        if self.cfg.get("auto_scan_downloads", True):
+            self._start_download_watch()
         self._tick()
         self._poll()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
@@ -499,6 +505,11 @@ class CustodiaWidget:
                       command=lambda: self._start_scan(scanner.UPDATE), state=state)
         m.add_command(label="Cancel running scan", command=self.scanner.cancel, state=state)
         win = "normal" if sys.platform == "win32" else "disabled"
+        self.dl_var = tk.BooleanVar(value=bool(self.cfg.get("auto_scan_downloads", True)))
+        m.add_checkbutton(label="Auto-scan downloads", variable=self.dl_var,
+                          command=self._toggle_download_watch, state=state)
+        m.add_command(label="Downloads folder to watch\u2026", command=self._choose_downloads_dir,
+                      state=state)
         m.add_command(label="Check protection now", command=lambda: self.security.refresh_now(),
                       state=win)
         m.add_command(label="Open Windows Security", command=scanner.open_windows_security,
@@ -542,6 +553,90 @@ class CustodiaWidget:
             self.menu.tk_popup(e.x_root, e.y_root)
         finally:
             self.menu.grab_release()
+
+    # ---------- auto-scan downloads ----------
+    def _downloads_dir(self):
+        custom = self.cfg.get("downloads_dir")
+        return custom if custom and os.path.isdir(custom) else str(default_downloads_dir())
+
+    def _start_download_watch(self):
+        if self.dl_watcher is not None or not self.dl_scanner.available:
+            return
+        folder = self._downloads_dir()
+        if not os.path.isdir(folder):
+            return
+        self.dl_watcher = DownloadsWatcher(folder, lambda p: self.ui(lambda: self._queue_download(p)))
+
+    def _stop_download_watch(self):
+        if self.dl_watcher is not None:
+            self.dl_watcher.stop()
+            self.dl_watcher = None
+        self.dl_queue.clear()
+
+    def _toggle_download_watch(self):
+        self.cfg["auto_scan_downloads"] = bool(self.dl_var.get())
+        config.save(self.cfg)
+        if self.cfg["auto_scan_downloads"]:
+            self._start_download_watch()
+        else:
+            self._stop_download_watch()
+
+    def _choose_downloads_dir(self):
+        path = self._dialog(filedialog.askdirectory, title="Folder to watch for new downloads",
+                            initialdir=self._downloads_dir())
+        if not path:
+            return
+        self.cfg["downloads_dir"] = path
+        config.save(self.cfg)
+        self._stop_download_watch()
+        if self.cfg.get("auto_scan_downloads", True):
+            self._start_download_watch()
+
+    def _queue_download(self, path):
+        if self.dl_watcher is None:
+            return
+        self.dl_queue.append(path)
+        self._next_download()
+
+    def _next_download(self):
+        while self.dl_queue and not self.dl_scanner.busy:
+            path = self.dl_queue.popleft()
+            if not os.path.exists(path):
+                continue  # deleted (or already quarantined) before we got to it
+            if self.dl_scanner.start(scanner.CUSTOM, path):
+                name = os.path.basename(path)
+                if self.mascot is not None:
+                    self.mascot.say(f"Checking {self._short(name)}\u2026", 3)
+                self.status.config(text=f"Checking download: {name}\u2026", fg=TEXT)
+            return
+
+    @staticmethod
+    def _short(name, n=24):
+        return name if len(name) <= n else name[:n - 1] + "\u2026"
+
+    def _download_scanned(self, ev):
+        name = os.path.basename(ev.target) or "download"
+        gone = ev.target and not os.path.exists(ev.target)
+        if ev.threats or (not ev.ok and gone):
+            text = (f"Threat in download {name}" if ev.threats else
+                    f"Download {name} was removed, probably quarantined by Defender")
+            self.status.config(text=text, fg=BAD)
+            self.shield.config(fg=BAD)
+            if self.mascot is not None:
+                self.mascot.alarm("Dangerous download!", 10)
+            notify.toast("Dangerous download blocked", f"{name}\nMicrosoft Defender has handled it. "
+                         "Open Windows Security \u2192 Protection history for details.")
+            self.cfg["last_scan"] = {"time": dt.datetime.now().isoformat(timespec="seconds"),
+                                     "result": text, "ok": False, "threats": max(ev.threats, 1)}
+            config.save(self.cfg)
+            scanner.open_windows_security()
+        elif ev.ok:
+            self.status.config(text=f"\u2713 Download checked: {name} is clean", fg=GOOD)
+            if self.mascot is not None:
+                self.mascot.say(f"\u2713 {self._short(name)} is clean", 4)
+        else:
+            self.status.config(text=f"Couldn't check {name} (code {ev.code})", fg=WARN)
+        self._next_download()
 
     # ---------- ostrich ----------
     def _start_mascot(self):
@@ -783,6 +878,13 @@ class CustodiaWidget:
                     self._scan_finished(ev)
         except queue.Empty:
             pass
+        try:
+            while True:
+                ev = self.dl_scanner.events.get_nowait()
+                if ev.kind == "done":
+                    self._download_scanned(ev)
+        except queue.Empty:
+            pass
         if self.scanner.busy:
             elapsed = int(time.time() - (self.scanner.started_at or time.time()))
             label = scanner.LABELS[self.scanner.current]
@@ -858,7 +960,7 @@ class CustodiaWidget:
             self._tick_disk()
 
         if self.mascot is not None:
-            self.mascot.scanning = self.scanner.busy
+            self.mascot.scanning = self.scanner.busy or self.dl_scanner.busy
             self.mascot.cpu_high = self._cpu_hot >= 5
         if not self.scanner.busy and self._ticks % 60 == 0:
             self._refresh_security_idle()  # keeps "x min ago" fresh
@@ -942,6 +1044,7 @@ class CustodiaWidget:
         if self.popup:
             self.popup.close()
         self._stop_mascot()
+        self._stop_download_watch()
         self.gpu.close()
         self.root.destroy()
 

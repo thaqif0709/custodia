@@ -55,6 +55,8 @@ class ScanEvent:
     ok: bool = True    # for "done": False if threats found or error
     threats: int = 0
     scan: str = ""     # which operation: QUICK / FULL / CUSTOM / UPDATE
+    target: str = ""   # path, for custom scans
+    code: int = 0      # MpCmdRun exit code
 
 
 class DefenderScanner:
@@ -91,6 +93,7 @@ class DefenderScanner:
             raise ValueError(kind)
         self.current = kind
         self.started_at = time.time()
+        self.target = path or ""
         threading.Thread(target=self._run, args=(kind, args), daemon=True).start()
         return True
 
@@ -158,7 +161,7 @@ class DefenderScanner:
             msg = f"{label} failed (code {code}). {hint}".strip()
         self.current = None
         self.started_at = None
-        self.events.put(ScanEvent("done", msg, ok, threats, kind))
+        self.events.put(ScanEvent("done", msg, ok, threats, kind, self.target, code))
 
 
 def open_windows_security() -> None:
