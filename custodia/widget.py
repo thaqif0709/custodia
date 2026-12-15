@@ -1661,7 +1661,12 @@ def main():
     CustodiaWidget().run()
     # Settings are saved and helpers stopped in quit(); end the process outright so a
     # stuck background thread (e.g. the tray library's) can never keep it alive.
-    sys.stdout.flush()
+    for stream in (sys.stdout, sys.stderr):
+        try:  # both are None in the windowed exe (no console)
+            if stream is not None:
+                stream.flush()
+        except Exception:
+            pass
     os._exit(0)
 
 
