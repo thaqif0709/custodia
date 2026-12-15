@@ -16,7 +16,7 @@ from custodia import __version__, config, history, notify, scanner, security, st
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
-from custodia import characters
+from custodia import characters, glassui, themes
 from custodia.processes import ProcessSampler, end_app
 
 BG = "#15171c"
@@ -119,8 +119,9 @@ def _ago(iso: str) -> str:
     return f"{int(secs // 86400)} days ago"
 
 
-def _blend(hex_color: str, amount: float = 0.25, base: str = PANEL) -> str:
+def _blend(hex_color: str, amount: float = 0.25, base: str = None) -> str:
     # Tk has no alpha fills: mix the colour over the panel background instead.
+    base = base or PANEL
     r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
     pr, pg, pb = (int(base[i:i + 2], 16) for i in (1, 3, 5))
     mix = lambda a, p: int(p + (a - p) * amount)  # noqa: E731
@@ -533,6 +534,8 @@ class CustodiaWidget:
     def __init__(self):
         _enable_dpi_awareness()
         self.cfg = config.load()
+        self.theme = None
+        self._apply_theme(recolor=False)
         self.root = tk.Tk()
         self.root.title("Custodia")
         self.s = s = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
@@ -1123,6 +1126,52 @@ class CustodiaWidget:
         config.save(self.cfg)
         self._stop_mascot()
         self._start_mascot()
+        self._apply_theme()
+
+    # ---------- themes ----------
+    def _apply_theme(self, name=None, recolor=True):
+        """Switch the windows' colours (and glass) to a theme; by default the one that
+        matches the chosen character. Colours already on screen are recoloured in place."""
+        name = name or themes.for_character(self.cfg.get("character", characters.DEFAULT))
+        if name == self.theme:
+            return
+        th = themes.THEMES.get(name) or themes.THEMES[themes.DEFAULT]
+        g = globals()
+        mapping = {}
+        for key, new in themes.colour_keys(th):
+            old = ACCENTS.get(key[8:]) if key.startswith("ACCENTS.") else g.get(key)
+            if old:
+                mapping[old.lower()] = new
+        for key, value in th.items():
+            if key == "ACCENTS":
+                ACCENTS.clear()
+                ACCENTS.update(value)
+            elif key != "glass":
+                g[key] = value
+        glassui.set_theme(**th["glass"])
+        self.theme = name
+        if recolor:
+            self._recolor(mapping)
+
+    def _recolor(self, mapping):
+        if self.popup is not None:
+            self.popup.close()
+        self.root.configure(bg=BG)
+        cv = self.panel.cv
+        cv.configure(bg=glassui.FALLBACK_BG)
+        for item in cv.find_all():
+            for opt in ("fill", "outline"):
+                try:
+                    val = cv.itemcget(item, opt)
+                except tk.TclError:
+                    continue
+                new = mapping.get(val.lower()) if val else None
+                if new:
+                    cv.itemconfigure(item, **{opt: new})
+        for row in self.rows.values():
+            row._draw()
+        self.panel.request_layout()
+        self.panel.glass.refresh(force=True)
 
     def _toggle_mascot_topmost(self):
         self.cfg["mascot_topmost"] = bool(self.mascot_top_var.get())

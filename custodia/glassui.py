@@ -32,6 +32,19 @@ TINT = (17, 19, 25)
 TINT_ALPHA = 0.56          # how dark the glass is over the blurred backdrop
 FALLBACK_BASE = (44, 48, 58)
 FALLBACK_BG = "#1b1e25"    # canvas colour before the first backdrop is ready
+BORDER = (255, 255, 255)   # hairline border colour
+BORDER_GAIN = 1.0          # >1 makes the border brighter (e.g. a neon edge)
+SHEEN = 22                 # strength of the soft highlight at the top
+
+
+def set_theme(**kw):
+    """Change the glass look (TINT, TINT_ALPHA, FALLBACK_BASE, FALLBACK_BG, BORDER,
+    BORDER_GAIN, SHEEN). Panels pick it up on their next refresh."""
+    g = globals()
+    for k, v in kw.items():
+        if k in ("TINT", "TINT_ALPHA", "FALLBACK_BASE", "FALLBACK_BG", "BORDER",
+                 "BORDER_GAIN", "SHEEN"):
+            g[k] = v
 REFRESH_MS = 1000
 MOVE_THROTTLE_S = 0.05
 CORNER_PX = 8              # Windows 11 rounds top-level corners at 8 px
@@ -163,15 +176,18 @@ def frost(backdrop, w, h, s=1.0):
     d = ImageDraw.Draw(over)
     sheen_h = max(1, int(h * 0.45))
     for i in range(sheen_h):                                  # soft top sheen
-        a = int(22 * (1 - i / sheen_h) ** 2)
+        a = int(SHEEN * (1 - i / sheen_h) ** 2)
         if a:
             d.line([(0, i), (w, i)], fill=(255, 255, 255, a))
     img.alpha_composite(over)
     border, top = _border_masks(w, h, int(CORNER_PX * s))
-    white = Image.new("RGB", (w, h), (255, 255, 255))
+    if BORDER_GAIN != 1.0:
+        border = border.point(lambda v: min(255, int(v * BORDER_GAIN)))
+        top = top.point(lambda v: min(255, int(v * BORDER_GAIN)))
+    edge = Image.new("RGB", (w, h), tuple(BORDER))
     img = img.convert("RGB")
-    img.paste(white, (0, 0), border)
-    img.paste(white, (0, 0), top)
+    img.paste(edge, (0, 0), border)
+    img.paste(Image.new("RGB", (w, h), (255, 255, 255)), (0, 0), top)
     return img
 
 

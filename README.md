@@ -80,6 +80,11 @@ salutes, polishes her blade, practises swings, leans on her sword, fixes her bow
 things are quiet. She marches on patrol during scans, charges at threats, and lands on her feet
 when you drop her. Size, always-on-top and the grab-and-drop work the same for every character.
 
+Each character brings its own look for Custodia's windows: dark glass for the ostrich, soft
+pink glass for the knight kitten, and dark glass with neon edges for the mecha spider.
+
+![themes](docs/themes.png)
+
 ![knight kitten](docs/knight-kitten.png)
 
 ## Glass
