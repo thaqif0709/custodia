@@ -37,7 +37,7 @@ class TrayIcon:
             item("Show/hide widget", lambda: app.ui(app.toggle_widget), default=True),
             item("Compact mode", lambda: app.ui(app.toggle_compact),
                  checked=lambda i: bool(app.cfg.get("compact"))),
-            item("Show ostrich", lambda: app.ui(app.toggle_mascot_from_tray),
+            item("Show character", lambda: app.ui(app.toggle_mascot_from_tray),
                  checked=lambda i: bool(app.cfg.get("mascot", True))),
             pystray.Menu.SEPARATOR,
             item("Quick scan", lambda: app.ui(app.quick_scan_from_tray)),

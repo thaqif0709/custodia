@@ -14,8 +14,9 @@ DEFAULTS = {
     "glass": True,          # frosted-glass backgrounds (hides Custodia from screen capture)
     "tray": True,
     "mascot": True,
+    "character": "ostrich",  # ostrich | cat | spider
     "mascot_size": 1.0,
-    "mascot_topmost": True,  # False: other windows can cover the ostrich
+    "mascot_topmost": True,  # False: other windows can cover the character
     "auto_scan_downloads": True,
     "downloads_dir": None,  # None = Windows' Downloads folder
     "alerts": True,

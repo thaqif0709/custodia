@@ -16,7 +16,7 @@ from custodia import __version__, config, history, notify, scanner, security, st
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
-from custodia.mascot import Mascot
+from custodia import characters
 from custodia.processes import ProcessSampler, end_app
 
 BG = "#15171c"
@@ -714,17 +714,23 @@ class CustodiaWidget:
                           command=lambda: self.toggle_compact(self.compact_var.get()))
         self.glass_var = tk.BooleanVar(value=bool(self.cfg.get("glass", True)))
         m.add_checkbutton(label="Glass effect", variable=self.glass_var, command=self._toggle_glass)
+        ch = tk.Menu(m, tearoff=0)
+        self.character_var = tk.StringVar(value=self.cfg.get("character", characters.DEFAULT))
+        for key, label in characters.available():
+            ch.add_radiobutton(label=label, value=key, variable=self.character_var,
+                               command=self._set_character)
+        m.add_cascade(label="Character", menu=ch)
         self.mascot_var = tk.BooleanVar(value=bool(self.cfg.get("mascot", True)))
-        m.add_checkbutton(label="Show ostrich", variable=self.mascot_var,
+        m.add_checkbutton(label="Show character", variable=self.mascot_var,
                           command=self._toggle_mascot)
         sz = tk.Menu(m, tearoff=0)
         self.mascot_size_var = tk.DoubleVar(value=float(self.cfg.get("mascot_size", 1.0)))
         for label, v in (("Small", 0.75), ("Medium", 1.0), ("Large", 1.35)):
             sz.add_radiobutton(label=label, value=v, variable=self.mascot_size_var,
                                command=self._set_mascot_size)
-        m.add_cascade(label="Ostrich size", menu=sz)
+        m.add_cascade(label="Character size", menu=sz)
         self.mascot_top_var = tk.BooleanVar(value=bool(self.cfg.get("mascot_topmost", True)))
-        m.add_checkbutton(label="Ostrich always on top", variable=self.mascot_top_var,
+        m.add_checkbutton(label="Character always on top", variable=self.mascot_top_var,
                           command=self._toggle_mascot_topmost)
         m.add_command(label="Show/hide widget", command=self.toggle_widget)
         self.alerts_var = tk.BooleanVar(value=bool(self.cfg["alerts"]))
@@ -1083,11 +1089,13 @@ class CustodiaWidget:
             self.status.config(text=f"Couldn't check {name} (code {ev.code})", fg=WARN)
         self._next_download()
 
-    # ---------- ostrich ----------
+    # ---------- desktop character ----------
     def _start_mascot(self, x=None, direction=None):
         if self.mascot is None:
-            self.mascot = Mascot(self, float(self.cfg.get("mascot_size", 1.0)),
-                                 bool(self.cfg.get("mascot_topmost", True)), x, direction)
+            self.mascot = characters.create(
+                self.cfg.get("character", characters.DEFAULT), self,
+                float(self.cfg.get("mascot_size", 1.0)),
+                bool(self.cfg.get("mascot_topmost", True)), x, direction)
             if not self.cfg.get("mascot_topmost", True):
                 self.mascot.win.lower()  # start behind the windows you're using
 
@@ -1105,13 +1113,24 @@ class CustodiaWidget:
             self._stop_mascot()
             self._show_widget()  # never leave the user with nothing on screen
 
+    def _set_character(self):
+        key = self.character_var.get()
+        if key == self.cfg.get("character", characters.DEFAULT) and self.mascot is not None:
+            return
+        self.cfg["character"] = key
+        self.cfg["mascot"] = True          # picking a character shows it
+        self.mascot_var.set(True)
+        config.save(self.cfg)
+        self._stop_mascot()
+        self._start_mascot()
+
     def _toggle_mascot_topmost(self):
         self.cfg["mascot_topmost"] = bool(self.mascot_top_var.get())
         config.save(self.cfg)
         self._restart_mascot()
 
     def _restart_mascot(self):
-        """Recreate the ostrich where it stands (window settings apply most reliably at creation)."""
+        """Recreate the character where it stands (window settings apply most reliably at creation)."""
         if self.mascot is not None:
             x, d = self.mascot.x, self.mascot.dir
             self._stop_mascot()
