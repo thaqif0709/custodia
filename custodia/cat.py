@@ -816,9 +816,10 @@ class Cat:
                 w = _env(it, 0.3, 3.2)
                 g["fbow"], g["fbl"] = w, 1 - w
                 g["bowwig"] = w * math.sin(2 * math.pi * 2.4 * it)
-                g["ly"], g["gy"], g["lx"] = 0.45 * w, 0.9 * w, 0.3
+                g["ly"], g["gy"], g["lx"] = 0.3 * w, 0.9 * w, 0.25 - 0.25 * w
                 sword(w, 12.0, -5.0, 66.0)
-                g["roll"] = -4 * w
+                g["roll"] = -11 * w                 # tips its head towards the paw
+                g["hoy"] = POSE["hoy"] - 1.8 * w
             elif idle == "yawn":
                 w = _env(it, 0.4, 2.3, 0.5, 0.4)
                 g["mouth"], g["lid"], g["ear"] = w, 1.0 if w > 0.35 else POSE["lid"], 0.55 * w
@@ -974,7 +975,8 @@ class Cat:
                 g["fbow"], g["fbl"] = w, 1 - w
                 g["bowwig"] = w * math.sin(2 * math.pi * 2.6 * t)
                 g["lid"] = 1.0 if w > 0.3 else POSE["lid"]
-                g["ly"], g["roll"] = 0.3 * w, -4 * w
+                g["ly"], g["roll"], g["lx"] = 0.2 * w, -11 * w, 0.25 - 0.25 * w
+                g["hoy"] = POSE["hoy"] - 1.8 * w
                 sword(w, 12.0, -5.0, 66.0)
                 g["tswish"], g["tfreq"] = 18, 3.0
             elif t < 3.3:
@@ -1177,9 +1179,10 @@ class Cat:
         tip = S(3.6 + BLADE_LEN)
 
         # ---- arms ----
-        def arm(sh, hand, near, part):
-            """part: 0 = whole arm, 1 = upper only, 2 = paw and the end of the gauntlet."""
-            el = _ik(sh[0], sh[1], hand[0], hand[1], UPPER, FORE, -1)
+        def arm(sh, hand, near, part, stretch=1.0):
+            """part: 0 = whole arm, 1 = upper only, 2 = paw and the end of the gauntlet.
+            stretch lengthens both bones (a cartoon reach, so the paw never detaches)."""
+            el = _ik(sh[0], sh[1], hand[0], hand[1], UPPER * stretch, FORE * stretch, -1)
             fur, steel, paw = (FUR, STEEL, FUR_HI) if near else (FUR_FAR, STEEL_FAR, FUR)
             up = _taper(sh, el, 6.6, 6.0)
             e2 = (_lerp(el[0], hand[0], 0.5), _lerp(el[1], hand[1], 0.5)) if part == 2 else el
@@ -1212,11 +1215,16 @@ class Cat:
             bx2, by2 = S(p["fbd"], 0.4)
             fh = [_lerp(fh[0], bx2, p["fbl"]), _lerp(fh[1], by2, p["fbl"])]
         if p["fbow"] > 0.01:
-            fh = [_lerp(fh[0], bow_at[0] + 3.5, p["fbow"]), _lerp(fh[1], bow_at[1] - 2.5, p["fbow"])]
+            fh = [_lerp(fh[0], bow_at[0] + 2.6, p["fbow"]), _lerp(fh[1], bow_at[1] - 2.0, p["fbow"])]
         dd = math.hypot(fh[0] - sf[0], fh[1] - sf[1])
-        if dd > REACH and p["fbow"] < 0.3:
-            fh = [sf[0] + (fh[0] - sf[0]) * REACH / dd, sf[1] + (fh[1] - sf[1]) * REACH / dd]
-        far_front = p["fbow"] > 0.35
+        far_front = p["fbow"] > 0.12       # reaching up to the bow: the arm goes in front of the head
+        far_stretch = 1.0
+        if dd > REACH and far_front:
+            far_stretch = min(2.1, dd / REACH)
+        if dd > REACH * far_stretch:
+            d0 = math.hypot(fh[0] - sf[0], fh[1] - sf[1])
+            rr = REACH * far_stretch
+            fh = [sf[0] + (fh[0] - sf[0]) * rr / d0, sf[1] + (fh[1] - sf[1]) * rr / d0]
 
         # ---- legs ----
         def leg(offset, near):
@@ -1288,7 +1296,8 @@ class Cat:
                       (g0[0] + nx_ * 3.8 + sx_ * 1.6, g0[1] + ny_ * 3.8 + sy_ * 1.6)], dk, 0.8)  # rim
 
         # ---- back to front ----
-        arm(sf, fh, False, 1 if far_front else 0)
+        if not far_front:
+            arm(sf, fh, False, 0)
         leg(0.5, False)
 
         # cape: off-white cloth from the collar, flowing out behind
@@ -1380,8 +1389,8 @@ class Cat:
         self._draw_head(poly, line, head, roll, fx, fy, now)
         self._draw_bow(poly, line, bow_at, roll + BOW_TILT + 12 * p["bowwig"],
                        p["wind"] * (0.4 + 0.6 * self.gust), now)
-        if far_front:
-            arm(sf, fh, False, 2)
+        if far_front:                      # the whole arm, shoulder to paw, over the cheek
+            arm(sf, fh, False, 0, far_stretch * 1.16)     # bent, elbow out past the cheek
 
         # ---- sword arm and sword ----
         sn = sk["sn"]
