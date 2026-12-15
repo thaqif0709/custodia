@@ -100,7 +100,7 @@ pink glass for the knight kitten, and dark glass with neon edges for the mecha s
 ![Startup animation](docs/splash.gif)
 
 When Custodia starts, a retro pixel-art card in the middle of the screen shows the ostrich in a
-close-up while it loads: the camera lens focuses, the title stamps in and the loading bar fills.
+close-up while it loads: the camera lens focuses, the title stamps in and the loading bar fills while "SCANNING" blinks.
 It fades out once everything is ready. Turn it off with **⋯ → Startup animation**.
 
 ## Glass

@@ -424,11 +424,15 @@ def _ruff(flutter=0):
 def _tail(flutter=0):
     """Tail plumes fanning up behind the back, on the left."""
     g = Grid()
-    fans = (((24, 68), (26, 54), (20, 45), (12, 50)),
+    fans = (((29, 66), (33, 50), (28, 37), (20, 38)),     # back row: tallest, most upright
+            ((26, 67), (25, 52), (17, 41), (9, 44)),
+            ((22, 70), (15, 58), (6, 50), (1, 55)),
+            ((24, 68), (26, 54), (20, 45), (12, 50)),
             ((13, 80), (10, 70), (7, 63), (3, 68)),
+            ((17, 77), (11, 68), (3, 66), (1, 72)),
             ((19, 74), (18, 60), (12, 52), (6, 58)))
     for i, (p0, p1, p2, p3) in enumerate(fans):
-        dy = flutter if i != 1 else 0
+        dy = flutter if i % 2 == 0 else 0
         f = Grid()
         path = _bez(p0, p1, (p2[0], p2[1] + dy), (p3[0], p3[1] + dy), 40)
 
@@ -454,7 +458,7 @@ FONT = {  # 3 x 5
     "A": "010101111101101", "C": "011100100100011", "D": "110101101101110",
     "E": "111100110100111", "G": "011100101101011", "I": "111010010010111",
     "L": "100100100100111", "N": "110101101101101", "O": "010101101101010",
-    "R": "110101110101101", "Y": "101101010010010", "V": "101101101010010",
+    "R": "110101110101101", "S": "111100111001111", "Y": "101101010010010", "V": "101101101010010",
     "0": "111101101101111", "1": "010110010010111", "2": "110001010100111",
     "3": "110001010001110", "4": "101101111001001", "5": "111100110001110",
     "6": "011100110101010", "7": "111001010010010", "8": "010101010101010",
@@ -705,12 +709,12 @@ class Painter:
         im.paste(self.panel, (0, self.horizon))
 
         # ---- viewfinder note in the top-left corner ----
-        note = None if full else ("REC", "r") if (f // 4) % 2 == 0 else None
-        if note:
+        if not full:                         # "SCANNING", with a blinking dot
             cx, cy = 4 - ox, 4 - oy
-            for dx, dy in DOT:
-                put((cx + dx, cy + 1 + dy), RGB[note[1]])
-            _text(put, cx + 5, cy, note[0], RGB[note[1]])
+            if (f // 4) % 2 == 0:
+                for dx, dy in DOT:
+                    put((cx + dx, cy + 1 + dy), RGB["g"])
+            _text(put, cx + 5, cy, "SCANNING", RGB["g"])
 
         # ---- wordmark: the letters stamp in one after another ----
         for i, ch in enumerate(WORD):
