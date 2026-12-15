@@ -8,7 +8,7 @@ import importlib
 # key -> (menu label, module, class)
 CHARACTERS = {
     "ostrich": ("Ostrich", "custodia.mascot", "Mascot"),
-    "cat": ("Cat", "custodia.cat", "Cat"),
+    "cat": ("Knight kitten", "custodia.cat", "Cat"),
     "spider": ("Mecha spider", "custodia.spider", "Spider"),
 }
 DEFAULT = "ostrich"
@@ -18,7 +18,7 @@ def _load(key):
     _label, mod, cls = CHARACTERS[key]
     try:
         return getattr(importlib.import_module(mod), cls)
-    except (ImportError, AttributeError):
+    except Exception:  # missing or broken character module: skip it
         return None
 
 
