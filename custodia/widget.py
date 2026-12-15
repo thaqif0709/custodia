@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 
 import psutil
 
-from custodia import __version__, config, notify, scanner, security, startup
+from custodia import __version__, config, notify, scanner, security, startup, tray
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.gpu import GpuMonitor
 from custodia.mascot import Mascot
@@ -342,8 +342,11 @@ class CustodiaWidget:
         outer.pack(fill="both", expand=True)
         body = tk.Frame(outer, bg=PANEL, padx=pad, pady=int(8 * s))
         body.pack(fill="both", expand=True)
-        tk.Frame(body, bg=PANEL, width=int((WIDTH - 22) * s), height=0).pack()  # min width
         self.body = body
+        self._build_compact(body)
+        # Everything below belongs to the full layout; compact mode swaps it for one line.
+        body = self.full = tk.Frame(body, bg=PANEL)
+        tk.Frame(body, bg=PANEL, width=int((WIDTH - 22) * s), height=0).pack()  # min width
 
         # Header
         header = tk.Frame(body, bg=PANEL)
@@ -353,7 +356,7 @@ class CustodiaWidget:
         self.brand.pack(side="left")
         close = tk.Label(header, text="✕", bg=PANEL, fg=DIM, font=(FONT, 9), cursor="hand2")
         close.pack(side="right", padx=(int(6 * s), 0))
-        close.bind("<Button-1>", lambda e: self.quit())
+        close.bind("<Button-1>", lambda e: self.close_clicked())
         more = tk.Label(header, text="⋯", bg=PANEL, fg=DIM, font=(FONT, 11), cursor="hand2")
         more.pack(side="right")
         more.bind("<Button-1>", self._show_menu)
@@ -411,7 +414,7 @@ class CustodiaWidget:
 
         self._build_menu()
 
-        drag = [body, header, self.brand, sec, self.sec_title, self.shield, self.status]
+        drag = [self.body, body, header, self.brand, sec, self.sec_title, self.shield, self.status]
         for name, row in self.rows.items():
             for w in row.targets:
                 w.bind("<ButtonPress-1>", self._drag_start)
@@ -428,9 +431,12 @@ class CustodiaWidget:
             w.bind("<Button-3>", self._show_menu)
 
         self._update_checks()
+        self._apply_layout()
         self._place()
         self._refresh_security_idle()
         self.security = security.SecurityMonitor(lambda st: self.ui(lambda: self._apply_security(st)))
+        self.tray = tray.start(self) if self.cfg.get("tray", True) else None
+        self._hint_shown = False
         if self.cfg.get("mascot", True):
             self._start_mascot()
         if self.cfg.get("auto_scan_downloads", True):
@@ -518,6 +524,9 @@ class CustodiaWidget:
         m.add_command(label="Top apps by CPU", command=lambda: self._toggle_popup("cpu"))
         m.add_command(label="Top apps by memory", command=lambda: self._toggle_popup("mem"))
         m.add_separator()
+        self.compact_var = tk.BooleanVar(value=bool(self.cfg.get("compact")))
+        m.add_checkbutton(label="Compact mode", variable=self.compact_var,
+                          command=lambda: self.toggle_compact(self.compact_var.get()))
         self.mascot_var = tk.BooleanVar(value=bool(self.cfg.get("mascot", True)))
         m.add_checkbutton(label="Show ostrich", variable=self.mascot_var,
                           command=self._toggle_mascot)
@@ -556,6 +565,123 @@ class CustodiaWidget:
             self.menu.tk_popup(e.x_root, e.y_root)
         finally:
             self.menu.grab_release()
+
+    # ---------- compact mode ----------
+    def _build_compact(self, parent):
+        s = self.s
+        f = self.compact = tk.Frame(parent, bg=PANEL)
+        brand = tk.Label(f, text="\u25C6", bg=PANEL, fg=TEXT, font=(FONT, 9, "bold"))
+        brand.pack(side="left", padx=(0, int(8 * s)))
+        self.c_values = {}
+        drag = [f, brand]
+        for key in ("CPU", "RAM", "GPU", "NET"):
+            name = tk.Label(f, text=key, bg=PANEL, fg=ACCENTS[key], font=(FONT, 8, "bold"))
+            name.pack(side="left")
+            val = tk.Label(f, text="--", bg=PANEL, fg=TEXT, font=(FONT, 9, "bold"))
+            val.pack(side="left", padx=(int(3 * s), int(9 * s)))
+            self.c_values[key] = val
+            for w in (name, val):
+                w.bind("<ButtonPress-1>", self._drag_start)
+                w.bind("<B1-Motion>", self._drag_move)
+                w.bind("<ButtonRelease-1>", lambda e, n=key: self._drag_end(e, n))
+                if key in ("CPU", "RAM"):
+                    w.config(cursor="hand2")
+        close = tk.Label(f, text="\u2715", bg=PANEL, fg=DIM, font=(FONT, 9), cursor="hand2")
+        close.pack(side="right", padx=(int(6 * s), 0))
+        close.bind("<Button-1>", lambda e: self.close_clicked())
+        more = tk.Label(f, text="\u22EF", bg=PANEL, fg=DIM, font=(FONT, 11), cursor="hand2")
+        more.pack(side="right")
+        more.bind("<Button-1>", self._show_menu)
+        self.c_shield = tk.Label(f, text="\u25CF", bg=PANEL, fg=DIM, font=(FONT, 9),
+                                 cursor="hand2")
+        self.c_shield.pack(side="right", padx=(0, int(6 * s)))
+        self.c_shield.bind("<Button-1>", lambda e: scanner.open_windows_security())
+        for w in (close, more):
+            w.bind("<Enter>", lambda e, x=w: x.config(fg=TEXT))
+            w.bind("<Leave>", lambda e, x=w: x.config(fg=DIM))
+        for w in drag:
+            w.bind("<ButtonPress-1>", self._drag_start)
+            w.bind("<B1-Motion>", self._drag_move)
+            w.bind("<ButtonRelease-1>", self._drag_end)
+        for w in f.winfo_children() + [f]:
+            w.bind("<Button-3>", self._show_menu)
+
+    def _apply_layout(self):
+        if self.cfg.get("compact"):
+            self.full.pack_forget()
+            self.compact.pack(fill="x")
+        else:
+            self.compact.pack_forget()
+            self.full.pack(fill="both", expand=True)
+
+    def toggle_compact(self, on=None):
+        self.cfg["compact"] = (not self.cfg.get("compact")) if on is None else bool(on)
+        self.compact_var.set(self.cfg["compact"])
+        config.save(self.cfg)
+        if self.popup:
+            self.popup.close()
+        # keep the widget's right edge where it was, so it doesn't jump away from the corner
+        right = self.root.winfo_x() + self.root.winfo_width()
+        self._apply_layout()
+        self._update_compact()
+        self.root.update_idletasks()
+        self.root.geometry(f"+{max(0, right - self.root.winfo_reqwidth())}+{self.root.winfo_y()}")
+        self._show_widget()
+
+    def _update_compact(self):
+        st = self._stats
+        for key in ("CPU", "RAM", "GPU"):
+            v = st.get(key.lower())
+            if v is None:
+                self.c_values[key].config(text="n/a", fg=DIM)
+            else:
+                self.c_values[key].config(text=f"{v:.0f}%", fg=_level_color(v))
+        self.c_values["NET"].config(text=f"\u2193{_fmt_rate(st.get('down', 0))}", fg=TEXT)
+        self.c_shield.config(fg=self.shield.cget("fg"))
+
+    # ---------- tray ----------
+    def close_clicked(self):
+        """The \u2715 button: hide to the tray if there is one, otherwise quit."""
+        if self.tray is None:
+            self.quit()
+            return
+        if self.popup:
+            self.popup.close()
+        self.root.withdraw()
+        if not self._hint_shown:
+            self._hint_shown = True
+            notify.toast("Custodia is still running",
+                         "Click the shield icon in the system tray to bring it back, "
+                         "or right-click it to exit.")
+
+    def toggle_mascot_from_tray(self):
+        self.mascot_var.set(not self.cfg.get("mascot", True))
+        self._toggle_mascot()
+
+    def quick_scan_from_tray(self):
+        self._scan_button(None)
+
+    def open_security(self):
+        scanner.open_windows_security()
+
+    def _update_tray(self):
+        if self.tray is None:
+            return
+        if self.scanner.busy or self.dl_scanner.busy:
+            status = "busy"
+        else:
+            color = self.shield.cget("fg")
+            status = "bad" if color == BAD else "warn" if color == WARN else "good"
+        self.tray.set_status(status)
+        st = self._stats
+        gpu = st.get("gpu")
+        tip = f"Custodia \u2013 CPU {st.get('cpu', 0):.0f}%  RAM {st.get('ram', 0):.0f}%"
+        if gpu is not None:
+            tip += f"  GPU {gpu:.0f}%"
+        problems = self.sec_status.problems if self.sec_status else []
+        if problems:
+            tip += "\n" + problems[0]
+        self.tray.set_tooltip(tip)
 
     # ---------- auto-scan downloads ----------
     def _downloads_dir(self):
@@ -975,6 +1101,10 @@ class CustodiaWidget:
         if self._ticks % 30 == 1:
             self._tick_disk()
 
+        if self.cfg.get("compact"):
+            self._update_compact()
+        if self._ticks % 2 == 0:
+            self._update_tray()
         if self.mascot is not None:
             self.mascot.scanning = self.scanner.busy or self.dl_scanner.busy
             self.mascot.cpu_high = self._cpu_hot >= 5
@@ -1061,6 +1191,8 @@ class CustodiaWidget:
             self.popup.close()
         self._stop_mascot()
         self._stop_download_watch()
+        if self.tray is not None:
+            self.tray.stop()
         self.gpu.close()
         self.root.destroy()
 
@@ -1070,6 +1202,10 @@ class CustodiaWidget:
 
 def main():
     CustodiaWidget().run()
+    # Settings are saved and helpers stopped in quit(); end the process outright so a
+    # stuck background thread (e.g. the tray library's) can never keep it alive.
+    sys.stdout.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":

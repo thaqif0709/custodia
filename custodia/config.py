@@ -10,6 +10,8 @@ DEFAULTS = {
     "topmost": True,
     "alpha": 0.92,
     "interval_ms": 1000,
+    "compact": False,
+    "tray": True,
     "mascot": True,
     "mascot_size": 1.0,
     "mascot_topmost": True,  # False: other windows can cover the ostrich

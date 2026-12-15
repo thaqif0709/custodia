@@ -15,6 +15,7 @@ and runs **virus/malware scans** with the Microsoft Defender engine already buil
   the Windows drive is almost full, or protection is switched off
 - GPU: NVIDIA via NVML (usage + VRAM), or AMD/Intel/NVIDIA via the Windows GPU counters Task Manager uses
 - Quick scan, full scan, scan a file or folder, update virus definitions
+- Tray icon (shield turns red if protection is off, blue while scanning) and a one-line compact mode
 - Borderless, draggable, remembers its position; adjustable opacity; optional start with Windows
 - Uses roughly 25-40 MB RAM and well under 1% CPU
 
@@ -71,7 +72,9 @@ Double-click `build.bat`. It produces `dist\Custodia.exe`, which runs on PCs wit
 | Top apps | Click the CPU or RAM row |
 | Quick scan / cancel | The button in the Protection row |
 | Open Windows Security | Click the ✓/✗ protection line |
-| Close | `✕` |
+| Compact mode (one line) | *Compact mode* in the menu or the tray |
+| Hide to tray | `✕` — click the shield icon in the system tray to bring it back |
+| Exit | *Exit* in the menu, or *Exit Custodia* in the tray |
 
 To check that detection works, save the harmless
 [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) and use *Scan a file…*:

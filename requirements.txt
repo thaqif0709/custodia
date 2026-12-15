@@ -1,3 +1,5 @@
 psutil>=5.9
+pystray>=0.19     # system tray icon
+pillow>=10.0      # draws the tray icon
 # Optional: exact GPU usage + VRAM on NVIDIA cards. Without it, Windows GPU counters are used.
 nvidia-ml-py>=12.0
