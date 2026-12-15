@@ -209,4 +209,6 @@ else:
                "Open Windows Security \u2192 Protection history to review them.")
 
 if sys.platform == "darwin":
-    from custodia.clamav import ClamScanner as DefenderScanner  # noqa: E402,F811
+    def DefenderScanner():  # noqa: F811 - the Mac scans with ClamAV (imported late: it uses us)
+        from custodia.clamav import ClamScanner
+        return ClamScanner()
