@@ -35,7 +35,8 @@ A security-camera-headed ostrich patrols the bottom of your screen, just above t
 
 Hover it for quick stats, click it to show or hide the widget, right-click for the menu.
 It hides itself while a game, video or presentation is full screen. Turn it off or change
-its size with *Show ostrich* and *Ostrich size* in the menu.
+its size with *Show ostrich* and *Ostrich size* in the menu. Untick *Ostrich always on top*
+to let your other windows cover it, so it only shows on the desktop and around them.
 
 ## Why Defender, not a custom antivirus?
 

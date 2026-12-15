@@ -12,6 +12,7 @@ DEFAULTS = {
     "interval_ms": 1000,
     "mascot": True,
     "mascot_size": 1.0,
+    "mascot_topmost": True,  # False: other windows can cover the ostrich
     "auto_scan_downloads": True,
     "downloads_dir": None,  # None = Windows' Downloads folder
     "alerts": True,

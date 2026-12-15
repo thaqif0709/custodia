@@ -527,6 +527,9 @@ class CustodiaWidget:
             sz.add_radiobutton(label=label, value=v, variable=self.mascot_size_var,
                                command=self._set_mascot_size)
         m.add_cascade(label="Ostrich size", menu=sz)
+        self.mascot_top_var = tk.BooleanVar(value=bool(self.cfg.get("mascot_topmost", True)))
+        m.add_checkbutton(label="Ostrich always on top", variable=self.mascot_top_var,
+                          command=self._toggle_mascot_topmost)
         m.add_command(label="Show/hide widget", command=self.toggle_widget)
         self.alerts_var = tk.BooleanVar(value=bool(self.cfg["alerts"]))
         m.add_checkbutton(label="Alerts", variable=self.alerts_var, command=self._toggle_alerts)
@@ -639,9 +642,12 @@ class CustodiaWidget:
         self._next_download()
 
     # ---------- ostrich ----------
-    def _start_mascot(self):
+    def _start_mascot(self, x=None, direction=None):
         if self.mascot is None:
-            self.mascot = Mascot(self, float(self.cfg.get("mascot_size", 1.0)))
+            self.mascot = Mascot(self, float(self.cfg.get("mascot_size", 1.0)),
+                                 bool(self.cfg.get("mascot_topmost", True)), x, direction)
+            if not self.cfg.get("mascot_topmost", True):
+                self.mascot.win.lower()  # start behind the windows you're using
 
     def _stop_mascot(self):
         if self.mascot is not None:
@@ -657,12 +663,22 @@ class CustodiaWidget:
             self._stop_mascot()
             self._show_widget()  # never leave the user with nothing on screen
 
+    def _toggle_mascot_topmost(self):
+        self.cfg["mascot_topmost"] = bool(self.mascot_top_var.get())
+        config.save(self.cfg)
+        self._restart_mascot()
+
+    def _restart_mascot(self):
+        """Recreate the ostrich where it stands (window settings apply most reliably at creation)."""
+        if self.mascot is not None:
+            x, d = self.mascot.x, self.mascot.dir
+            self._stop_mascot()
+            self._start_mascot(x, d)
+
     def _set_mascot_size(self):
         self.cfg["mascot_size"] = float(self.mascot_size_var.get())
         config.save(self.cfg)
-        if self.mascot is not None:
-            self._stop_mascot()
-            self._start_mascot()
+        self._restart_mascot()
 
     def toggle_widget(self):
         if self.root.state() == "withdrawn":

@@ -105,7 +105,7 @@ def _leg_joint(hx, hy, fx, fy, l1, l2):
 
 
 class Mascot:
-    def __init__(self, app, scale: float = 1.0):
+    def __init__(self, app, scale: float = 1.0, topmost: bool = True, x=None, direction=None):
         self.app = app
         self.k = app.s * scale
         k = self.k
@@ -113,7 +113,7 @@ class Mascot:
         self.win = tk.Toplevel(app.root)
         self.win.title("Custodia ostrich")
         self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
+        self.win.attributes("-topmost", bool(topmost))
         self.win.configure(bg=KEY)
         if sys.platform == "win32":
             self.win.attributes("-transparentcolor", KEY)
@@ -127,8 +127,8 @@ class Mascot:
 
         self.left, _top, self.right, self.bottom = work_area(app.root)
         lo, hi = self._limits()
-        self.x = random.uniform(lo, hi)
-        self.dir = random.choice((-1, 1))
+        self.x = min(max(x, lo), hi) if x is not None else random.uniform(lo, hi)
+        self.dir = direction or random.choice((-1, 1))
         self.phase = 0.0
         self.amp = 0.0          # 0 = standing, 1 = full stride
         self.mode = "stand"
