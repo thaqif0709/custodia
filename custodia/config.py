@@ -11,6 +11,7 @@ DEFAULTS = {
     "alpha": 0.92,
     "interval_ms": 1000,
     "compact": False,
+    "glass": True,          # frosted-glass backgrounds (hides Custodia from screen capture)
     "tray": True,
     "mascot": True,
     "mascot_size": 1.0,

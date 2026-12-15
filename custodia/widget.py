@@ -14,6 +14,7 @@ import psutil
 
 from custodia import __version__, config, notify, scanner, security, startup, tray
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
+from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
 from custodia.mascot import Mascot
 from custodia.processes import ProcessSampler, end_app
@@ -21,8 +22,15 @@ from custodia.processes import ProcessSampler, end_app
 BG = "#15171c"
 PANEL = "#1d2027"
 LINE = "#2a2e37"
-TEXT = "#e6e8eb"
-DIM = "#8b93a1"
+TEXT = "#eef0f3"
+DIM = "#a7afbb"
+HINT = "#7f8796"
+GRID = "#3d434e"
+BTN_BG = "#343a48"
+BTN_EDGE = "#4a5264"
+BTN_HOVER = "#424a5b"
+BANNER_BG = "#5b2a30"
+BANNER_EDGE = "#8a3b43"
 GOOD = "#3ecf8e"
 WARN = "#f5a524"
 BAD = "#f25f5c"
@@ -36,6 +44,16 @@ WIDTH = 248
 ALERT_COOLDOWN = 15 * 60
 
 FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+F_TITLE = (FONT, 9, "bold")
+F_HINT = (FONT, 7)
+F_VALUE = (FONT, 11, "bold")
+F_EXTRA = (FONT, 8, "bold")
+F_DETAIL = (FONT, 8)
+F_SMALL = (FONT, 8)
+F_SMALL_B = (FONT, 8, "bold")
+F_ROW = (FONT, 9)
+F_ROW_B = (FONT, 9, "bold")
+F_COMPACT = (FONT, 9, "bold")
 
 
 def _enable_dpi_awareness():
@@ -110,79 +128,108 @@ def _blend(hex_color: str, amount: float = 0.25, base: str = PANEL) -> str:
 
 
 class MetricRow:
-    """Title + big value, a detail line, and optionally a 60-second graph.
+    """Title + big value (+ optional temperature), a detail line, and optionally a
+    60-second graph, all drawn on the glass canvas.
 
     max_value=None makes the graph scale to its own peak (used for network speed)."""
 
-    def __init__(self, parent, name: str, s: float, graph=True, max_value=100.0, floor=1.0,
+    def __init__(self, panel, name: str, s: float, graph=True, max_value=100.0, floor=1.0,
                  hint=""):
+        self.panel = panel
+        self.cv = panel.cv
         self.name = name
         self.s = s
         self.max_value = max_value
         self.floor = floor
         self.history = deque([0.0] * HISTORY, maxlen=HISTORY)
-        self.frame = tk.Frame(parent, bg=PANEL)
-        top = tk.Frame(self.frame, bg=PANEL)
-        top.pack(fill="x")
-        self.title = tk.Label(top, text=name, bg=PANEL, fg=ACCENTS[name], font=(FONT, 9, "bold"))
-        self.title.pack(side="left")
+        tags = ("full",)
+        self.title = panel.text(F_TITLE, ACCENTS[name], anchor="sw", tags=tags)
+        self.title.config(text=name)
+        self.hint = None
         if hint:
-            tk.Label(top, text=hint, bg=PANEL, fg=_blend(DIM, 0.6), font=(FONT, 7)).pack(
-                side="left", padx=(int(4 * s), 0))
-        self.value = tk.Label(top, text="--", bg=PANEL, fg=TEXT, font=(FONT, 11, "bold"))
-        self.value.pack(side="right")
-        self.extra = tk.Label(top, text="", bg=PANEL, fg=DIM, font=(FONT, 8, "bold"))
-        self.extra.pack(side="right", padx=(0, int(6 * s)))
-        self.detail = tk.Label(self.frame, text="", bg=PANEL, fg=DIM, font=(FONT, 8), anchor="w")
-        self.detail.pack(fill="x")
-        self.canvas = None
-        self.targets = [self.frame, top, self.title, self.value, self.extra, self.detail]
-        self.targets += [w for w in top.winfo_children() if w not in self.targets]
-        if graph:
-            self.h = int(24 * s)
-            self.canvas = tk.Canvas(self.frame, width=int((WIDTH - 22) * s), height=self.h,
-                                    bg=PANEL, highlightthickness=0, bd=0)
-            self.canvas.pack(fill="x", pady=(int(2 * s), 0))
-            self.targets.append(self.canvas)
+            self.hint = panel.text(F_HINT, HINT, anchor="sw", tags=tags)
+            self.hint.config(text=hint)
+        self.value = panel.text(F_VALUE, TEXT, anchor="se", tags=tags)
+        self.value.config(text="--")
+        self.extra = panel.text(F_EXTRA, DIM, anchor="se", tags=tags)
+        self.detail = panel.text(F_DETAIL, DIM, anchor="nw", tags=tags)
+        self.graph = graph
+        self.gh = int(24 * s) if graph else 0
+        self.l1 = linespace(F_VALUE)
+        self.l2 = linespace(F_DETAIL)
+        self.x0 = self.y0 = 0
+        self.w = 10
+        self._max_px = int((WIDTH - 24) * s)
+
+    def height(self):
+        return self.l1 + self.l2 + ((int(2 * self.s) + self.gh) if self.graph else 0)
+
+    def place(self, x0, y0, w):
+        self.x0, self.y0, self.w = x0, y0, w
+        yb = y0 + self.l1
+        self.title.place(x0, yb - int(1 * self.s))
+        if self.hint:
+            self.hint.place(self.title.bbox()[2] + int(4 * self.s), yb - int(2 * self.s))
+        self.value.place(x0 + w, yb)
+        self._place_extra()
+        self.detail.place(x0, yb)
+        self._draw()
+
+    def bbox(self):
+        return (self.x0, self.y0, self.x0 + self.w, self.y0 + self.height())
+
+    def _place_extra(self):
+        left = self.value.bbox()[0] if self.value.cget("text") else self.x0 + self.w
+        self.extra.place(left - int(6 * self.s), self.y0 + self.l1 - int(2 * self.s))
 
     def set(self, value_text: str, color: str, detail: str, graph_value=None):
         self.value.config(text=value_text, fg=color)
+        self._place_extra()
         self.detail.config(text=self._fit(detail))
-        if self.canvas is not None:
+        if self.graph:
             self.history.append(float(graph_value or 0.0))
             self._draw()
 
     def set_extra(self, text: str, color: str = DIM):
         self.extra.config(text=text, fg=color)
+        self._place_extra()
 
     def _fit(self, text: str) -> str:
-        """Trim text with an ellipsis so it never widens the widget."""
-        if not hasattr(self, "_font"):
-            self._font = tkfont.Font(font=self.detail.cget("font"))
-            self._max_px = int((WIDTH - 24) * self.s)
-        if self._font.measure(text) <= self._max_px:
+        """Trim text with an ellipsis so it never runs past the panel edge."""
+        if measure(F_DETAIL, text) <= self._max_px:
             return text
-        while text and self._font.measure(text + "\u2026") > self._max_px:
+        while text and measure(F_DETAIL, text + "…") > self._max_px:
             text = text[:-1]
-        return text.rstrip(" \u00B7") + "\u2026"
+        return text.rstrip(" ·") + "…"
 
     def _draw(self):
-        c = self.canvas
-        c.delete("all")
-        w = max(c.winfo_width(), 10)
-        h = self.h
+        if not self.graph:
+            return
+        c = self.cv
+        tag = f"graph_{self.name}"
+        c.delete(tag)
+        if self.panel.compact:
+            return
+        x0, w, h = self.x0, self.w, self.gh
+        y0 = self.y0 + self.l1 + self.l2 + int(2 * self.s)
         top = self.max_value or max(max(self.history), self.floor)
-        c.create_line(0, h / 2, w, h / 2, fill=LINE)
+        tags = (tag, "full")
+        c.create_line(x0, y0 + h / 2, x0 + w, y0 + h / 2, fill=GRID, tags=tags)
         step = w / (HISTORY - 1)
-        pts = [(i * step, h - 1 - min(v / top, 1.0) * (h - 2)) for i, v in enumerate(self.history)]
+        pts = [(x0 + i * step, y0 + h - 1 - min(v / top, 1.0) * (h - 2))
+               for i, v in enumerate(self.history)]
         flat = [coord for p in pts for coord in p]
         color = ACCENTS[self.name]
-        c.create_polygon([0, h] + flat + [w, h], fill=_blend(color), outline="")
-        c.create_line(flat, fill=color, width=max(1, int(self.s)))
+        poly = [x0, y0 + h] + flat + [x0 + w, y0 + h]
+        try:  # see-through fill on the glass
+            c.create_polygon(poly, fill=color, outline="", stipple="gray25", tags=tags)
+        except tk.TclError:
+            c.create_polygon(poly, fill=_blend(color), outline="", tags=tags)
+        c.create_line(flat, fill=color, width=max(1, int(self.s)), tags=tags)
 
 
 class TopAppsPopup:
-    """Small panel listing the 5 apps using the most CPU or memory, with an End button."""
+    """Glass panel listing the 5 apps using the most CPU or memory, with an End button."""
 
     ROWS = 5
 
@@ -191,50 +238,66 @@ class TopAppsPopup:
         self.by = by
         self.alive = True
         self.items = []
-        s = app.s
+        self.apps = None
+        s = self.s = app.s
         self.win = tk.Toplevel(app.root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.configure(bg=BG)
-        outer = tk.Frame(self.win, bg=BG, highlightthickness=1, highlightbackground=LINE)
-        outer.pack(fill="both", expand=True)
-        body = tk.Frame(outer, bg=PANEL, padx=int(10 * s), pady=int(8 * s))
-        body.pack(fill="both", expand=True)
-        tk.Frame(body, bg=PANEL, width=int(230 * s), height=0).pack()
-
-        head = tk.Frame(body, bg=PANEL)
-        head.pack(fill="x", pady=(0, int(6 * s)))
+        p = self.panel = GlassPanel(self.win, s, glass_on=bool(app.cfg.get("glass", True)),
+                                    draggable=False)
+        p.compact = False
         self.tabs = {}
         for key, label in (("cpu", "Top CPU"), ("mem", "Top memory")):
-            t = tk.Label(head, text=label, bg=PANEL, font=(FONT, 9, "bold"), cursor="hand2")
-            t.pack(side="left", padx=(0, int(10 * s)))
-            t.bind("<Button-1>", lambda e, k=key: self.switch(k))
+            t = p.text(F_TITLE, DIM)
+            t.config(text=label)
             self.tabs[key] = t
-        x = tk.Label(head, text="✕", bg=PANEL, fg=DIM, font=(FONT, 9), cursor="hand2")
-        x.pack(side="right")
-        x.bind("<Button-1>", lambda e: self.close())
-
+        self.x = p.text(F_TITLE, DIM)
+        self.x.config(text="✕")
         self.rows = []
         for i in range(self.ROWS):
-            r = tk.Frame(body, bg=PANEL)
-            r.pack(fill="x", pady=int(1 * s))
-            name = tk.Label(r, text="", bg=PANEL, fg=TEXT, font=(FONT, 9), anchor="w")
-            name.pack(side="left")
-            end = tk.Label(r, text="End", bg=PANEL, fg=DIM, font=(FONT, 8), cursor="hand2")
-            end.pack(side="right", padx=(int(8 * s), 0))
-            end.bind("<Button-1>", lambda e, i=i: self.end(i))
-            end.bind("<Enter>", lambda e, w=end: w.config(fg=BAD))
-            end.bind("<Leave>", lambda e, w=end: w.config(fg=DIM))
-            val = tk.Label(r, text="", bg=PANEL, fg=DIM, font=(FONT, 9, "bold"))
-            val.pack(side="right")
+            name = p.text(F_ROW, TEXT)
+            val = p.text(F_ROW_B, DIM, anchor="ne")
+            end = p.text(F_SMALL, DIM, anchor="ne")
             self.rows.append((name, val, end))
-        self.footer = tk.Label(body, text="Measuring…", bg=PANEL, fg=DIM, font=(FONT, 7),
-                               anchor="w")
-        self.footer.pack(fill="x", pady=(int(6 * s), 0))
+        self.footer = p.text(F_HINT, DIM)
+        self.footer.config(text="Measuring…")
         self.win.bind("<Escape>", lambda e: self.close())
+        self._layout()
         self._style_tabs()
         self._position()
         threading.Thread(target=self._sampler, daemon=True).start()
+
+    def _layout(self):
+        p, s = self.panel, self.s
+        pad = int(10 * s)
+        W = int(250 * s)
+        y = int(9 * s)
+        x = pad
+        for key, t in self.tabs.items():
+            t.place(x, y)
+            b = t.bbox()
+            p.zone(f"tab_{key}", (b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2),
+                   lambda e, k=key: self.switch(k))
+            x = b[2] + int(12 * s)
+        self.x.place(W - pad - measure(F_TITLE, "✕"), y)
+        b = self.x.bbox()
+        p.zone("close", (b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4), lambda e: self.close(),
+               [(self.x, DIM, TEXT)])
+        y += linespace(F_TITLE) + int(8 * s)
+        lh = linespace(F_ROW) + int(3 * s)
+        end_w = measure(F_SMALL, "End")
+        for i, (name, val, end) in enumerate(self.rows):
+            name.place(pad, y)
+            end.place(W - pad, y + int(1 * s))
+            val.place(W - pad - end_w - int(10 * s), y)
+            p.zone(f"end_{i}", (W - pad - end_w - 4, y - 2, W - pad + 4, y + lh - 2),
+                   lambda e, i=i: self.end(i), [(end, DIM, BAD)])
+            y += lh
+        y += int(4 * s)
+        self.footer.place(pad, y)
+        y += linespace(F_HINT) + int(9 * s)
+        p.resize(W, y)
 
     def _position(self):
         root = self.app.root
@@ -244,6 +307,7 @@ class TopAppsPopup:
         if x < 0:
             x = root.winfo_x() + root.winfo_width() + 6
         self.win.geometry(f"+{x}+{root.winfo_y()}")
+        self.panel.glass.moved()
 
     def _style_tabs(self):
         for key, t in self.tabs.items():
@@ -270,14 +334,13 @@ class TopAppsPopup:
         self._render()
 
     def _render(self):
-        apps = getattr(self, "apps", None)
-        if apps is None:
+        if self.apps is None:
             return
-        self.items = ProcessSampler.top(apps, self.by, self.ROWS)
+        self.items = ProcessSampler.top(self.apps, self.by, self.ROWS)
         for i, (name, val, end) in enumerate(self.rows):
             if i < len(self.items):
                 a = self.items[i]
-                label = a.name if len(a.name) <= 24 else a.name[:23] + "…"
+                label = a.name if len(a.name) <= 22 else a.name[:21] + "…"
                 if len(a.pids) > 1:
                     label += f" ({len(a.pids)})"
                 name.config(text=label)
@@ -306,8 +369,12 @@ class TopAppsPopup:
                             if self.alive else None)
         threading.Thread(target=work, daemon=True).start()
 
+    def set_glass(self, on):
+        self.panel.glass.set_enabled(on)
+
     def close(self):
         self.alive = False
+        self.panel.close()
         try:
             self.win.destroy()
         except tk.TclError:
@@ -357,98 +424,52 @@ class CustodiaWidget:
         self.sys_drive = (os.environ.get("SystemDrive", "C:") + "\\") if sys.platform == "win32" \
             else "/"
 
-        pad = int(10 * s)
-        outer = tk.Frame(self.root, bg=BG, highlightthickness=1, highlightbackground=LINE)
-        outer.pack(fill="both", expand=True)
-        body = tk.Frame(outer, bg=PANEL, padx=pad, pady=int(8 * s))
-        body.pack(fill="both", expand=True)
-        self.body = body
-        self._build_compact(body)
-        # Everything below belongs to the full layout; compact mode swaps it for one line.
-        body = self.full = tk.Frame(body, bg=PANEL)
-        tk.Frame(body, bg=PANEL, width=int((WIDTH - 22) * s), height=0).pack()  # min width
+        # The whole UI is one canvas on a frosted-glass backdrop (see glassui.py).
+        p = self.panel = GlassPanel(self.root, s, glass_on=bool(self.cfg.get("glass", True)),
+                                    on_moved=self._on_moved, on_drag_end=self._on_drag_end,
+                                    on_menu=self._show_menu)
+        p.compact = bool(self.cfg.get("compact"))
+        full = ("full",)
 
         # Header
-        header = tk.Frame(body, bg=PANEL)
-        header.pack(fill="x", pady=(0, int(6 * s)))
-        self.brand = tk.Label(header, text="◆ CUSTODIA", bg=PANEL, fg=TEXT,
-                              font=(FONT, 9, "bold"))
-        self.brand.pack(side="left")
-        close = tk.Label(header, text="✕", bg=PANEL, fg=DIM, font=(FONT, 9), cursor="hand2")
-        close.pack(side="right", padx=(int(6 * s), 0))
-        close.bind("<Button-1>", lambda e: self.close_clicked())
-        more = tk.Label(header, text="⋯", bg=PANEL, fg=DIM, font=(FONT, 11), cursor="hand2")
-        more.pack(side="right")
-        more.bind("<Button-1>", self._show_menu)
-        for lbl in (close, more):
-            lbl.bind("<Enter>", lambda e, w=lbl: w.config(fg=TEXT))
-            lbl.bind("<Leave>", lambda e, w=lbl: w.config(fg=DIM))
+        self.brand = p.text(F_TITLE, TEXT, tags=full)
+        self.brand.config(text="◆ CUSTODIA")
+        self.more_btn = p.text((FONT, 11), DIM, tags=full)
+        self.more_btn.config(text="⋯")
+        self.close_btn = p.text(F_TITLE, DIM, tags=full)
+        self.close_btn.config(text="✕")
 
         # Alert banner (hidden until needed)
-        self.banner = tk.Label(body, text="", bg=_blend(BAD, 0.35), fg=TEXT, font=(FONT, 8, "bold"),
-                               anchor="w", justify="left", padx=int(6 * s), pady=int(3 * s),
-                               wraplength=int((WIDTH - 36) * s), cursor="hand2")
-        self.banner.bind("<Button-1>", lambda e: self._hide_banner())
-        self._banner_anchor = header
+        self.banner_rect = round_rect(p.cv, 0, 0, 1, 1, int(6 * s), fill=BANNER_BG,
+                                      outline=BANNER_EDGE, tags=full)
+        self.banner = p.text(F_SMALL_B, TEXT, width=int((WIDTH - 36) * s), tags=full)
+        self.banner_visible = False
 
         self.rows = {
-            "CPU": MetricRow(body, "CPU", s, hint="click for top apps"),
-            "RAM": MetricRow(body, "RAM", s, hint="click for top apps"),
-            "GPU": MetricRow(body, "GPU", s),
-            "NET": MetricRow(body, "NET", s, max_value=None, floor=64 * 1024),
-            "DISK": MetricRow(body, "DISK", s, graph=False),
+            "CPU": MetricRow(p, "CPU", s, hint="click for top apps"),
+            "RAM": MetricRow(p, "RAM", s, hint="click for top apps"),
+            "GPU": MetricRow(p, "GPU", s),
+            "NET": MetricRow(p, "NET", s, max_value=None, floor=64 * 1024),
+            "DISK": MetricRow(p, "DISK", s, graph=False),
         }
-        for row in self.rows.values():
-            row.frame.pack(fill="x", pady=(0, int(6 * s)))
 
         # Security section
-        tk.Frame(body, bg=LINE, height=1).pack(fill="x", pady=(int(2 * s), int(6 * s)))
-        sec = tk.Frame(body, bg=PANEL)
-        sec.pack(fill="x")
-        self.shield = tk.Label(sec, text="●", bg=PANEL, fg=DIM, font=(FONT, 9))
-        self.shield.pack(side="left")
-        self.sec_title = tk.Label(sec, text="Protection", bg=PANEL, fg=TEXT,
-                                  font=(FONT, 9, "bold"))
-        self.sec_title.pack(side="left", padx=(int(4 * s), 0))
-        self.scan_btn = tk.Label(sec, text="Quick scan", bg="#2b3040", fg=TEXT,
-                                 font=(FONT, 8, "bold"), padx=int(8 * s), pady=int(2 * s),
-                                 cursor="hand2")
-        self.scan_btn.pack(side="right")
-        self.scan_btn.bind("<Button-1>", self._scan_button)
-        self.scan_btn.bind("<Enter>", lambda e: self.scan_btn.config(bg="#363c4f"))
-        self.scan_btn.bind("<Leave>", lambda e: self.scan_btn.config(bg="#2b3040"))
+        self.sep = p.cv.create_line(0, 0, 1, 0, fill=GRID, tags=full)
+        self.shield = p.text(F_TITLE, DIM, tags=full)
+        self.shield.config(text="●")
+        self.sec_title = p.text(F_TITLE, TEXT, tags=full)
+        self.sec_title.config(text="Protection")
+        self.scan_rect = round_rect(p.cv, 0, 0, 1, 1, int(5 * s), fill=BTN_BG, outline=BTN_EDGE,
+                                    tags=full)
+        self.scan_btn = p.text(F_SMALL_B, TEXT, anchor="ne", relayout=True, tags=full)
+        self.scan_btn.config(text="Quick scan")
+        self.check_labels = {k: p.text(F_SMALL, DIM, relayout=True, tags=full)
+                             for k in ("av", "fw", "defs")}
+        self.status = p.text(F_SMALL, DIM, width=int((WIDTH - 20) * s), relayout=True, tags=full)
 
-        checks = tk.Frame(body, bg=PANEL, cursor="hand2")
-        checks.pack(fill="x", pady=(int(4 * s), 0))
-        self.check_labels = {}
-        for key in ("av", "fw", "defs"):
-            lbl = tk.Label(checks, text="", bg=PANEL, fg=DIM, font=(FONT, 8), cursor="hand2")
-            lbl.pack(side="left", padx=(0, int(8 * s)))
-            self.check_labels[key] = lbl
-        for w in [checks] + list(self.check_labels.values()):
-            w.bind("<Button-1>", lambda e: scanner.open_windows_security())
-
-        self.status = tk.Label(body, text="", bg=PANEL, fg=DIM, font=(FONT, 8), anchor="w",
-                               justify="left", wraplength=int((WIDTH - 20) * s))
-        self.status.pack(fill="x", pady=(int(2 * s), 0))
-
+        self._build_compact()
         self._build_menu()
-
-        drag = [self.body, body, header, self.brand, sec, self.sec_title, self.shield, self.status]
-        for name, row in self.rows.items():
-            for w in row.targets:
-                w.bind("<ButtonPress-1>", self._drag_start)
-                w.bind("<B1-Motion>", self._drag_move)
-                w.bind("<ButtonRelease-1>", lambda e, n=name: self._drag_end(e, n))
-                w.bind("<Button-3>", self._show_menu)
-                if name in ("CPU", "RAM"):
-                    w.config(cursor="hand2")
-        for w in drag:
-            w.bind("<ButtonPress-1>", self._drag_start)
-            w.bind("<B1-Motion>", self._drag_move)
-            w.bind("<ButtonRelease-1>", self._drag_end)
-        for w in drag + [self.scan_btn, more, checks, self.banner]:
-            w.bind("<Button-3>", self._show_menu)
+        p.set_layout(self._layout)
 
         self._update_checks()
         self._apply_layout()
@@ -491,22 +512,11 @@ class CustodiaWidget:
                 pass
         return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
-    def _drag_start(self, e):
-        self._press = (e.x_root, e.y_root)
-        self._dx = e.x_root - self.root.winfo_x()
-        self._dy = e.y_root - self.root.winfo_y()
-
-    def _drag_move(self, e):
-        self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+    def _on_moved(self):
         if self.popup:
             self.popup._position()
 
-    def _drag_end(self, e, row=None):
-        px, py = getattr(self, "_press", (e.x_root, e.y_root))
-        if abs(e.x_root - px) < 4 and abs(e.y_root - py) < 4:
-            if row in ("CPU", "RAM"):
-                self._toggle_popup("cpu" if row == "CPU" else "mem")
-            return
+    def _on_drag_end(self):
         self.cfg["x"], self.cfg["y"] = self.root.winfo_x(), self.root.winfo_y()
         config.save(self.cfg)
 
@@ -547,6 +557,8 @@ class CustodiaWidget:
         self.compact_var = tk.BooleanVar(value=bool(self.cfg.get("compact")))
         m.add_checkbutton(label="Compact mode", variable=self.compact_var,
                           command=lambda: self.toggle_compact(self.compact_var.get()))
+        self.glass_var = tk.BooleanVar(value=bool(self.cfg.get("glass", True)))
+        m.add_checkbutton(label="Glass effect", variable=self.glass_var, command=self._toggle_glass)
         self.mascot_var = tk.BooleanVar(value=bool(self.cfg.get("mascot", True)))
         m.add_checkbutton(label="Show ostrich", variable=self.mascot_var,
                           command=self._toggle_mascot)
@@ -587,60 +599,146 @@ class CustodiaWidget:
         finally:
             self.menu.grab_release()
 
-    # ---------- compact mode ----------
-    def _build_compact(self, parent):
-        s = self.s
-        f = self.compact = tk.Frame(parent, bg=PANEL)
-        brand = tk.Label(f, text="\u25C6", bg=PANEL, fg=TEXT, font=(FONT, 9, "bold"))
-        brand.pack(side="left", padx=(0, int(8 * s)))
-        self.c_values = {}
-        drag = [f, brand]
+    # ---------- layout (glass canvas) ----------
+    def _layout(self):
+        if self.cfg.get("compact"):
+            self._layout_compact()
+        else:
+            self._layout_full()
+
+    def _layout_full(self):
+        p, s = self.panel, self.s
+        pad = int(10 * s)
+        W = int(WIDTH * s)
+        inner = W - 2 * pad
+        y = int(9 * s)
+        self.brand.place(pad, y)
+        self.close_btn.place(W - pad - measure(F_TITLE, "✕"), y)
+        cb = self.close_btn.bbox()
+        self.more_btn.place(cb[0] - int(8 * s) - measure((FONT, 11), "⋯"), y - int(3 * s))
+        mb = self.more_btn.bbox()
+        p.zone("close", (cb[0] - 4, cb[1] - 4, cb[2] + 4, cb[3] + 4),
+               lambda e: self.close_clicked(), [(self.close_btn, DIM, TEXT)])
+        p.zone("more", (mb[0] - 4, mb[1] - 2, mb[2] + 4, mb[3] + 2), self._show_menu,
+               [(self.more_btn, DIM, TEXT)])
+        y += linespace(F_TITLE) + int(7 * s)
+
+        if self.banner_visible:
+            self.banner.place(pad + int(6 * s), y + int(4 * s))
+            bh = (self.banner.bbox()[3] - self.banner.bbox()[1]) + int(8 * s)
+            p.cv.delete(self.banner_rect)
+            self.banner_rect = round_rect(p.cv, pad, y, W - pad, y + bh, int(6 * s),
+                                          fill=BANNER_BG, outline=BANNER_EDGE, tags=("full",))
+            p.cv.tag_raise(self.banner.id)
+            p.zone("banner", (pad, y, W - pad, y + bh), lambda e: self._hide_banner())
+            y += bh + int(7 * s)
+        else:
+            p.cv.itemconfigure(self.banner_rect, state="hidden")
+            self.banner.set_visible(False)
+            p.remove_zone("banner")
+
+        for name, row in self.rows.items():
+            row.place(pad, y, inner)
+            if name in ("CPU", "RAM"):
+                p.zone(f"row_{name}", row.bbox(),
+                       lambda e, n=name: self._toggle_popup("cpu" if n == "CPU" else "mem"))
+            y += row.height() + int(7 * s)
+
+        y += int(1 * s)
+        p.cv.coords(self.sep, pad, y, W - pad, y)
+        y += int(8 * s)
+        self.shield.place(pad, y)
+        self.sec_title.place(self.shield.bbox()[2] + int(4 * s), y)
+        bx1 = W - pad
+        self.scan_btn.place(bx1 - int(9 * s), y + int(2 * s))
+        tb = self.scan_btn.bbox()
+        rect = (tb[0] - int(9 * s), y, bx1, tb[3] + int(2 * s))
+        p.cv.delete(self.scan_rect)
+        self.scan_rect = round_rect(p.cv, *rect, int(5 * s), fill=BTN_BG, outline=BTN_EDGE,
+                                    tags=("full",))
+        p.cv.tag_raise(self.scan_btn.id)
+        p.zone("scan", rect, self._scan_button, [(self.scan_rect, BTN_BG, BTN_HOVER)])
+        y = max(self.sec_title.bbox()[3], rect[3]) + int(5 * s)
+
+        x = pad
+        for key in ("av", "fw", "defs"):
+            lbl = self.check_labels[key]
+            lbl.place(x, y)
+            if lbl.cget("text"):
+                x = lbl.bbox()[2] + int(9 * s)
+        p.zone("checks", (pad, y, max(x, pad + 1), y + linespace(F_SMALL)),
+               lambda e: scanner.open_windows_security())
+        y += linespace(F_SMALL) + int(3 * s)
+        self.status.place(pad, y)
+        sb = self.status.bbox()
+        y = max(y + linespace(F_SMALL), sb[3]) + int(10 * s)
+        p.resize(W, y)
+
+    def _build_compact(self):
+        p, s = self.panel, self.s
+        tags = ("compact",)
+        self.c_brand = p.text(F_TITLE, TEXT, anchor="sw", tags=tags)
+        self.c_brand.config(text="◆")
+        self.c_names, self.c_values = {}, {}
         for key in ("CPU", "RAM", "GPU", "NET"):
-            name = tk.Label(f, text=key, bg=PANEL, fg=ACCENTS[key], font=(FONT, 8, "bold"))
-            name.pack(side="left")
-            # Fixed-width slot sized for the widest text this value can show, so the
-            # bar never changes width as the numbers change.
-            vfont = tkfont.Font(font=(FONT, 9, "bold"))
-            slot = tk.Frame(f, bg=PANEL, height=vfont.metrics("linespace") + 2,
-                            width=vfont.measure(COMPACT_WIDEST[key]) + 2)
-            slot.pack_propagate(False)
-            slot.pack(side="left", padx=(int(3 * s), int(9 * s)))
-            val = tk.Label(slot, text="--", bg=PANEL, fg=TEXT, font=vfont, anchor="w", padx=0)
-            val.pack(fill="both", expand=True)
-            self.c_values[key] = val
-            for w in (name, val, slot):
-                w.bind("<ButtonPress-1>", self._drag_start)
-                w.bind("<B1-Motion>", self._drag_move)
-                w.bind("<ButtonRelease-1>", lambda e, n=key: self._drag_end(e, n))
-                if key in ("CPU", "RAM"):
-                    w.config(cursor="hand2")
-        close = tk.Label(f, text="\u2715", bg=PANEL, fg=DIM, font=(FONT, 9), cursor="hand2")
-        close.pack(side="right", padx=(int(6 * s), 0))
-        close.bind("<Button-1>", lambda e: self.close_clicked())
-        more = tk.Label(f, text="\u22EF", bg=PANEL, fg=DIM, font=(FONT, 11), cursor="hand2")
-        more.pack(side="right")
-        more.bind("<Button-1>", self._show_menu)
-        self.c_shield = tk.Label(f, text="\u25CF", bg=PANEL, fg=DIM, font=(FONT, 9),
-                                 cursor="hand2")
-        self.c_shield.pack(side="right", padx=(0, int(6 * s)))
-        self.c_shield.bind("<Button-1>", lambda e: scanner.open_windows_security())
-        for w in (close, more):
-            w.bind("<Enter>", lambda e, x=w: x.config(fg=TEXT))
-            w.bind("<Leave>", lambda e, x=w: x.config(fg=DIM))
-        for w in drag:
-            w.bind("<ButtonPress-1>", self._drag_start)
-            w.bind("<B1-Motion>", self._drag_move)
-            w.bind("<ButtonRelease-1>", self._drag_end)
-        for w in f.winfo_children() + [f]:
-            w.bind("<Button-3>", self._show_menu)
+            n = p.text(F_SMALL_B, ACCENTS[key], anchor="sw", tags=tags)
+            n.config(text=key)
+            v = p.text(F_COMPACT, TEXT, anchor="sw", tags=tags)
+            v.config(text="--")
+            self.c_names[key], self.c_values[key] = n, v
+        self.c_shield = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
+        self.c_shield.config(text="●")
+        self.c_more = p.text((FONT, 11), DIM, anchor="sw", tags=tags)
+        self.c_more.config(text="⋯")
+        self.c_close = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
+        self.c_close.config(text="✕")
+
+    def _layout_compact(self):
+        p, s = self.panel, self.s
+        pad = int(11 * s)
+        lh = linespace(F_COMPACT)
+        yb = int(8 * s) + lh
+        x = pad
+        self.c_brand.place(x, yb)
+        x = self.c_brand.bbox()[2] + int(9 * s)
+        for key in ("CPU", "RAM", "GPU", "NET"):
+            x_start = x
+            self.c_names[key].place(x, yb - int(1 * s))
+            x = self.c_names[key].bbox()[2] + int(4 * s)
+            self.c_values[key].place(x, yb)
+            # fixed-width slot: the bar never changes width as the numbers change
+            x += measure(F_COMPACT, COMPACT_WIDEST[key]) + int(10 * s)
+            if key in ("CPU", "RAM"):
+                p.zone(f"c_{key}", (x_start - 2, yb - lh, x - int(6 * s), yb + 2),
+                       lambda e, k=key: self._toggle_popup("cpu" if k == "CPU" else "mem"))
+        self.c_shield.place(x, yb)
+        sb = self.c_shield.bbox()
+        p.zone("c_shield", (sb[0] - 3, sb[1] - 3, sb[2] + 3, sb[3] + 3),
+               lambda e: scanner.open_windows_security())
+        x = sb[2] + int(8 * s)
+        self.c_more.place(x, yb + int(1 * s))
+        mb = self.c_more.bbox()
+        p.zone("c_more", (mb[0] - 3, mb[1], mb[2] + 3, mb[3]), self._show_menu,
+               [(self.c_more, DIM, TEXT)])
+        x = mb[2] + int(8 * s)
+        self.c_close.place(x, yb)
+        cb = self.c_close.bbox()
+        p.zone("c_close", (cb[0] - 4, cb[1] - 4, cb[2] + 4, cb[3] + 4),
+               lambda e: self.close_clicked(), [(self.c_close, DIM, TEXT)])
+        p.resize(cb[2] + pad, yb + int(9 * s))
 
     def _apply_layout(self):
-        if self.cfg.get("compact"):
-            self.full.pack_forget()
-            self.compact.pack(fill="x")
-        else:
-            self.compact.pack_forget()
-            self.full.pack(fill="both", expand=True)
+        p = self.panel
+        compact = bool(self.cfg.get("compact"))
+        p.compact = compact
+        p.cv.itemconfigure("full", state="hidden" if compact else "normal")
+        p.cv.itemconfigure("compact", state="normal" if compact else "hidden")
+        for name in list(p.zones):
+            if name.startswith("c_") != compact:
+                p.remove_zone(name)
+        if not compact and not self.banner_visible:
+            self.banner.set_visible(False)
+        self._layout()
 
     def toggle_compact(self, on=None):
         self.cfg["compact"] = (not self.cfg.get("compact")) if on is None else bool(on)
@@ -650,11 +748,12 @@ class CustodiaWidget:
             self.popup.close()
         # keep the widget's right edge where it was, so it doesn't jump away from the corner
         right = self.root.winfo_x() + self.root.winfo_width()
-        self._apply_layout()
         self._update_compact()
+        self._apply_layout()
         self.root.update_idletasks()
         self.root.geometry(f"+{max(0, right - self.root.winfo_reqwidth())}+{self.root.winfo_y()}")
         self._show_widget()
+        self.panel.glass.refresh(force=True)
 
     def _update_compact(self):
         st = self._stats
@@ -664,10 +763,17 @@ class CustodiaWidget:
                 self.c_values[key].config(text="n/a", fg=DIM)
             else:
                 temp = st.get(key.lower() + "_temp")
-                text = f"{v:.0f}%" + (f" {temp:.0f}\u00B0" if temp is not None else "")
+                text = f"{v:.0f}%" + (f" {temp:.0f}°" if temp is not None else "")
                 self.c_values[key].config(text=text, fg=_level_color(v))
-        self.c_values["NET"].config(text=f"\u2193{_fmt_rate(st.get('down', 0))}", fg=TEXT)
+        self.c_values["NET"].config(text=f"↓{_fmt_rate(st.get('down', 0))}", fg=TEXT)
         self.c_shield.config(fg=self.shield.cget("fg"))
+
+    def _toggle_glass(self):
+        self.cfg["glass"] = bool(self.glass_var.get())
+        config.save(self.cfg)
+        self.panel.glass.set_enabled(self.cfg["glass"])
+        if self.popup:
+            self.popup.set_glass(self.cfg["glass"])
 
     # ---------- tray ----------
     def close_clicked(self):
@@ -852,6 +958,8 @@ class CustodiaWidget:
             self.root.deiconify()
             self.root.overrideredirect(True)
             self.root.attributes("-topmost", bool(self.cfg["topmost"]))
+            self.root.after(80, self.panel.glass.reapply)
+            self.root.after(120, lambda: self.panel.glass.refresh(force=True))
 
     def mascot_stats(self) -> str:
         st = self._stats
@@ -928,15 +1036,19 @@ class CustodiaWidget:
 
     def _show_banner(self, text):
         self.banner.config(text=text)
-        if not self.banner.winfo_ismapped():
-            self.banner.pack(fill="x", pady=(0, int(6 * self.s)), after=self._banner_anchor)
+        self.banner_visible = True
+        if not self.cfg.get("compact"):
+            self.banner.set_visible(True)
+            self.panel.cv.itemconfigure(self.banner_rect, state="normal")
+        self.panel.request_layout()
         if getattr(self, "_banner_job", None):
             self.root.after_cancel(self._banner_job)
         self._banner_job = self.root.after(120_000, self._hide_banner)
 
     def _hide_banner(self):
         self._banner_job = None
-        self.banner.pack_forget()
+        self.banner_visible = False
+        self.panel.request_layout()
 
     def _check_sustained(self, key, pct, threshold, interval_s):
         if pct >= threshold:
@@ -1274,6 +1386,7 @@ class CustodiaWidget:
             pass
         if self.popup:
             self.popup.close()
+        self.panel.close()
         self._stop_mascot()
         self._stop_download_watch()
         if self.tray is not None:
