@@ -13,6 +13,7 @@ DEFAULTS = {
     "compact": False,
     "glass": True,          # frosted-glass backgrounds (hides Custodia from screen capture)
     "tray": True,
+    "splash": True,         # animated card in the middle of the screen while starting
     "mascot": True,
     "character": "ostrich",  # ostrich | cat | spider
     "mascot_size": 1.0,

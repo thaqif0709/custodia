@@ -531,9 +531,10 @@ class HistoryPopup:
 
 
 class CustodiaWidget:
-    def __init__(self):
+    def __init__(self, cfg=None, warm=None):
         _enable_dpi_awareness()
-        self.cfg = config.load()
+        self.cfg = cfg or config.load()
+        warm = warm or {}
         self.theme = None
         self._apply_theme(recolor=False)
         self.root = tk.Tk()
@@ -561,9 +562,10 @@ class CustodiaWidget:
         self._hot = {"cpu_temp": 0.0, "gpu_temp": 0.0}
         self.mascot = None
 
-        self.gpu = GpuMonitor()
-        self.scanner = scanner.DefenderScanner()
-        self.dl_scanner = scanner.DefenderScanner()  # separate, so downloads never wait on a full scan
+        # Usually created on the splash screen's worker thread (see main()).
+        self.gpu = warm.get("gpu") or GpuMonitor()
+        self.scanner = warm.get("scanner") or scanner.DefenderScanner()
+        self.dl_scanner = warm.get("dl_scanner") or scanner.DefenderScanner()  # separate, so downloads never wait on a full scan
         self.dl_queue = deque()
         self.dl_watcher = None
         psutil.cpu_percent(None)  # prime the counter
@@ -717,6 +719,9 @@ class CustodiaWidget:
                           command=lambda: self.toggle_compact(self.compact_var.get()))
         self.glass_var = tk.BooleanVar(value=bool(self.cfg.get("glass", True)))
         m.add_checkbutton(label="Glass effect", variable=self.glass_var, command=self._toggle_glass)
+        self.splash_var = tk.BooleanVar(value=bool(self.cfg.get("splash", True)))
+        m.add_checkbutton(label="Startup animation", variable=self.splash_var,
+                          command=self._toggle_splash)
         ch = tk.Menu(m, tearoff=0)
         self.character_var = tk.StringVar(value=self.cfg.get("character", characters.DEFAULT))
         for key, label in characters.available():
@@ -1129,6 +1134,10 @@ class CustodiaWidget:
         self._apply_theme()
 
     # ---------- themes ----------
+    def _toggle_splash(self):
+        self.cfg["splash"] = bool(self.splash_var.get())
+        config.save(self.cfg)
+
     def _apply_theme(self, name=None, recolor=True):
         """Switch the windows' colours (and glass) to a theme; by default the one that
         matches the chosen character. Colours already on screen are recoloured in place."""
@@ -1658,7 +1667,21 @@ class CustodiaWidget:
 
 
 def main():
-    CustodiaWidget().run()
+    _enable_dpi_awareness()
+    cfg = config.load()
+    tasks = {
+        "cpu": lambda: psutil.cpu_percent(None),
+        "gpu": GpuMonitor,
+        "scanner": scanner.DefenderScanner,
+        "dl_scanner": scanner.DefenderScanner,
+        "history": lambda: history.load(1),
+    }
+    if cfg.get("splash", True):
+        from custodia import splash
+        warm = splash.run(cfg, tasks)
+    else:
+        warm = {}
+    CustodiaWidget(cfg, warm).run()
     # Settings are saved and helpers stopped in quit(); end the process outright so a
     # stuck background thread (e.g. the tray library's) can never keep it alive.
     for stream in (sys.stdout, sys.stderr):
