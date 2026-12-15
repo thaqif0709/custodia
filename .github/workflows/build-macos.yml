@@ -60,11 +60,28 @@ jobs:
       - name: Launch the app and take screenshots
         run: |
           mkdir -p shots
+          # something colourful behind the widget, so the glass shows
+          python -c "
+          from PIL import Image, ImageDraw
+          im = Image.new('RGB', (1600, 1000), (30, 40, 90)); d = ImageDraw.Draw(im)
+          for i in range(14):
+              d.ellipse((i * 120 - 60, (i * 211) % 800, i * 120 + 160, (i * 211) % 800 + 220),
+                        fill=((i * 67) % 255, (90 + i * 40) % 255, (200 - i * 13) % 255))
+          im.save('backdrop.png')"
+          open -a Preview backdrop.png; sleep 3
           open dist/Custodia.app
-          sleep 1.5; screencapture -x shots/mac-1-splash.png
-          sleep 9;   screencapture -x shots/mac-2-running.png
-          sleep 4;   screencapture -x shots/mac-3-later.png
+          for i in 1 2 3 4 5 6; do sleep 0.7; screencapture -x shots/mac-0-start-$i.png; done
+          sleep 8; screencapture -x shots/mac-2-running.png
           pgrep -fl Custodia || (echo "Custodia is not running" && exit 1)
+          pkill -f Custodia.app || true; sleep 2
+          # second run: the knight kitten and its pink theme
+          python -c "
+          import json, pathlib
+          p = pathlib.Path.home() / 'Library/Application Support/Custodia/config.json'
+          c = json.loads(p.read_text()) if p.exists() else {}
+          c.update(character='cat', splash=False); p.write_text(json.dumps(c))"
+          open dist/Custodia.app
+          sleep 8; screencapture -x shots/mac-3-kitten.png
           pkill -f Custodia.app || true
       - name: Publish screenshots (test only)
         if: always()

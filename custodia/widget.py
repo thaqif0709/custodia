@@ -1375,6 +1375,8 @@ class CustodiaWidget:
         t, c = mark(st.av_ok, other if other else st.av_label)
         lbl["av"].config(text=t[:28], fg=c)
         t, c = mark(st.firewall_ok, "Firewall")
+        if st.firewall_ok is False and not st.firewall_alerts:
+            t, c = "\u2013 Firewall off", DIM     # the Mac's default: not a problem
         lbl["fw"].config(text=t, fg=c)
         if other or st.sig_age_days is None:
             lbl["defs"].config(text="")
@@ -1642,10 +1644,9 @@ class CustodiaWidget:
         for part in psutil.disk_partitions(all=False):
             if "cdrom" in part.opts or not part.fstype:
                 continue
-            if macos.IS_MAC and (part.mountpoint == "/" or (
-                    part.mountpoint.startswith("/System/Volumes/")
-                    and part.mountpoint != self.sys_drive) or part.mountpoint.startswith("/private/")):
-                continue
+            if macos.IS_MAC and part.mountpoint != self.sys_drive and \
+                    not part.mountpoint.startswith("/Volumes/"):
+                continue        # system, recovery and asset volumes share the Mac's disk
             try:
                 u = psutil.disk_usage(part.mountpoint)
             except (OSError, PermissionError):
