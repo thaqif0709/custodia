@@ -1,26 +1,34 @@
 """The desktop widget: a small, borderless, draggable always-on-top window."""
 import datetime as dt
+import os
+import queue
 import sys
+import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from collections import deque
 from tkinter import filedialog, messagebox
 
 import psutil
 
-from custodia import __version__, config, scanner, startup
+from custodia import __version__, config, notify, scanner, security, startup
 from custodia.gpu import GpuMonitor
+from custodia.processes import ProcessSampler, end_app
 
 BG = "#15171c"
 PANEL = "#1d2027"
+LINE = "#2a2e37"
 TEXT = "#e6e8eb"
 DIM = "#8b93a1"
 GOOD = "#3ecf8e"
 WARN = "#f5a524"
 BAD = "#f25f5c"
-ACCENTS = {"CPU": "#4ea1ff", "RAM": "#b48cff", "GPU": "#3ecf8e"}
+ACCENTS = {"CPU": "#4ea1ff", "RAM": "#b48cff", "GPU": "#3ecf8e", "NET": "#5ad1e6",
+           "DISK": "#e6c15a"}
 HISTORY = 60
 WIDTH = 248
+ALERT_COOLDOWN = 15 * 60
 
 FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 
@@ -47,6 +55,22 @@ def _fmt_gb(n: float) -> str:
     return f"{n / 1024 ** 3:.1f}"
 
 
+def _fmt_size(n: float) -> str:
+    if n >= 1024 ** 4:
+        return f"{n / 1024 ** 4:.1f} TB"
+    if n >= 1024 ** 3:
+        return f"{n / 1024 ** 3:.0f} GB" if n >= 100 * 1024 ** 3 else f"{n / 1024 ** 3:.1f} GB"
+    return f"{n / 1024 ** 2:.0f} MB"
+
+
+def _fmt_rate(bps: float) -> str:
+    if bps >= 1024 ** 2:
+        return f"{bps / 1024 ** 2:.1f} MB/s"
+    if bps >= 1024:
+        return f"{bps / 1024:.0f} KB/s"
+    return f"{bps:.0f} B/s"
+
+
 def _ago(iso: str) -> str:
     try:
         then = dt.datetime.fromisoformat(iso)
@@ -62,61 +86,214 @@ def _ago(iso: str) -> str:
     return f"{int(secs // 86400)} days ago"
 
 
+def _blend(hex_color: str, amount: float = 0.25, base: str = PANEL) -> str:
+    # Tk has no alpha fills: mix the colour over the panel background instead.
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    pr, pg, pb = (int(base[i:i + 2], 16) for i in (1, 3, 5))
+    mix = lambda a, p: int(p + (a - p) * amount)  # noqa: E731
+    return f"#{mix(r, pr):02x}{mix(g, pg):02x}{mix(b, pb):02x}"
+
+
 class MetricRow:
-    def __init__(self, parent, name: str, s: float):
+    """Title + big value, a detail line, and optionally a 60-second graph.
+
+    max_value=None makes the graph scale to its own peak (used for network speed)."""
+
+    def __init__(self, parent, name: str, s: float, graph=True, max_value=100.0, floor=1.0,
+                 hint=""):
         self.name = name
         self.s = s
+        self.max_value = max_value
+        self.floor = floor
         self.history = deque([0.0] * HISTORY, maxlen=HISTORY)
         self.frame = tk.Frame(parent, bg=PANEL)
         top = tk.Frame(self.frame, bg=PANEL)
         top.pack(fill="x")
-        self.title = tk.Label(top, text=name, bg=PANEL, fg=ACCENTS[name],
-                              font=(FONT, 9, "bold"))
+        self.title = tk.Label(top, text=name, bg=PANEL, fg=ACCENTS[name], font=(FONT, 9, "bold"))
         self.title.pack(side="left")
+        if hint:
+            tk.Label(top, text=hint, bg=PANEL, fg=_blend(DIM, 0.6), font=(FONT, 7)).pack(
+                side="left", padx=(int(4 * s), 0))
         self.value = tk.Label(top, text="--", bg=PANEL, fg=TEXT, font=(FONT, 11, "bold"))
         self.value.pack(side="right")
-        self.detail = tk.Label(self.frame, text="", bg=PANEL, fg=DIM, font=(FONT, 8),
-                               anchor="w")
+        self.detail = tk.Label(self.frame, text="", bg=PANEL, fg=DIM, font=(FONT, 8), anchor="w")
         self.detail.pack(fill="x")
-        self.h = int(26 * s)
-        self.canvas = tk.Canvas(self.frame, width=int((WIDTH - 22) * s), height=self.h, bg=PANEL, highlightthickness=0, bd=0)
-        self.canvas.pack(fill="x", pady=(int(2 * s), 0))
-        self.drag_targets = [self.frame, top, self.title, self.value, self.detail, self.canvas]
+        self.canvas = None
+        self.targets = [self.frame, top, self.title, self.value, self.detail]
+        self.targets += [w for w in top.winfo_children() if w not in self.targets]
+        if graph:
+            self.h = int(24 * s)
+            self.canvas = tk.Canvas(self.frame, width=int((WIDTH - 22) * s), height=self.h,
+                                    bg=PANEL, highlightthickness=0, bd=0)
+            self.canvas.pack(fill="x", pady=(int(2 * s), 0))
+            self.targets.append(self.canvas)
 
-    def update(self, pct, detail: str):
-        if pct is None:
-            self.value.config(text="n/a", fg=DIM)
-            self.detail.config(text=detail)
-            self.history.append(0.0)
-        else:
-            pct = max(0.0, min(100.0, float(pct)))
-            self.value.config(text=f"{pct:.0f}%", fg=_level_color(pct))
-            self.detail.config(text=detail)
-            self.history.append(pct)
-        self._draw()
+    def set(self, value_text: str, color: str, detail: str, graph_value=None):
+        self.value.config(text=value_text, fg=color)
+        self.detail.config(text=self._fit(detail))
+        if self.canvas is not None:
+            self.history.append(float(graph_value or 0.0))
+            self._draw()
+
+    def _fit(self, text: str) -> str:
+        """Trim text with an ellipsis so it never widens the widget."""
+        if not hasattr(self, "_font"):
+            self._font = tkfont.Font(font=self.detail.cget("font"))
+            self._max_px = int((WIDTH - 24) * self.s)
+        if self._font.measure(text) <= self._max_px:
+            return text
+        while text and self._font.measure(text + "\u2026") > self._max_px:
+            text = text[:-1]
+        return text.rstrip(" \u00B7") + "\u2026"
 
     def _draw(self):
         c = self.canvas
         c.delete("all")
         w = max(c.winfo_width(), 10)
         h = self.h
-        for frac in (0.5,):
-            y = h - frac * (h - 2)
-            c.create_line(0, y, w, y, fill="#2a2e37")
+        top = self.max_value or max(max(self.history), self.floor)
+        c.create_line(0, h / 2, w, h / 2, fill=LINE)
         step = w / (HISTORY - 1)
-        pts = [(i * step, h - 1 - v / 100.0 * (h - 2)) for i, v in enumerate(self.history)]
+        pts = [(i * step, h - 1 - min(v / top, 1.0) * (h - 2)) for i, v in enumerate(self.history)]
+        flat = [coord for p in pts for coord in p]
         color = ACCENTS[self.name]
-        poly = [0, h] + [coord for p in pts for coord in p] + [w, h]
-        c.create_polygon(poly, fill=self._dim(color), outline="")
-        c.create_line([coord for p in pts for coord in p], fill=color, width=max(1, int(self.s)))
+        c.create_polygon([0, h] + flat + [w, h], fill=_blend(color), outline="")
+        c.create_line(flat, fill=color, width=max(1, int(self.s)))
 
-    @staticmethod
-    def _dim(hex_color: str) -> str:
-        # Blend the accent 25% over the panel colour (Tk has no alpha fills).
-        r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
-        pr, pg, pb = (int(PANEL[i:i + 2], 16) for i in (1, 3, 5))
-        mix = lambda a, p: int(p + (a - p) * 0.25)  # noqa: E731
-        return f"#{mix(r, pr):02x}{mix(g, pg):02x}{mix(b, pb):02x}"
+
+class TopAppsPopup:
+    """Small panel listing the 5 apps using the most CPU or memory, with an End button."""
+
+    ROWS = 5
+
+    def __init__(self, app: "CustodiaWidget", by: str):
+        self.app = app
+        self.by = by
+        self.alive = True
+        self.items = []
+        s = app.s
+        self.win = tk.Toplevel(app.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.configure(bg=BG)
+        outer = tk.Frame(self.win, bg=BG, highlightthickness=1, highlightbackground=LINE)
+        outer.pack(fill="both", expand=True)
+        body = tk.Frame(outer, bg=PANEL, padx=int(10 * s), pady=int(8 * s))
+        body.pack(fill="both", expand=True)
+        tk.Frame(body, bg=PANEL, width=int(230 * s), height=0).pack()
+
+        head = tk.Frame(body, bg=PANEL)
+        head.pack(fill="x", pady=(0, int(6 * s)))
+        self.tabs = {}
+        for key, label in (("cpu", "Top CPU"), ("mem", "Top memory")):
+            t = tk.Label(head, text=label, bg=PANEL, font=(FONT, 9, "bold"), cursor="hand2")
+            t.pack(side="left", padx=(0, int(10 * s)))
+            t.bind("<Button-1>", lambda e, k=key: self.switch(k))
+            self.tabs[key] = t
+        x = tk.Label(head, text="✕", bg=PANEL, fg=DIM, font=(FONT, 9), cursor="hand2")
+        x.pack(side="right")
+        x.bind("<Button-1>", lambda e: self.close())
+
+        self.rows = []
+        for i in range(self.ROWS):
+            r = tk.Frame(body, bg=PANEL)
+            r.pack(fill="x", pady=int(1 * s))
+            name = tk.Label(r, text="", bg=PANEL, fg=TEXT, font=(FONT, 9), anchor="w")
+            name.pack(side="left")
+            end = tk.Label(r, text="End", bg=PANEL, fg=DIM, font=(FONT, 8), cursor="hand2")
+            end.pack(side="right", padx=(int(8 * s), 0))
+            end.bind("<Button-1>", lambda e, i=i: self.end(i))
+            end.bind("<Enter>", lambda e, w=end: w.config(fg=BAD))
+            end.bind("<Leave>", lambda e, w=end: w.config(fg=DIM))
+            val = tk.Label(r, text="", bg=PANEL, fg=DIM, font=(FONT, 9, "bold"))
+            val.pack(side="right")
+            self.rows.append((name, val, end))
+        self.footer = tk.Label(body, text="Measuring…", bg=PANEL, fg=DIM, font=(FONT, 7),
+                               anchor="w")
+        self.footer.pack(fill="x", pady=(int(6 * s), 0))
+        self.win.bind("<Escape>", lambda e: self.close())
+        self._style_tabs()
+        self._position()
+        threading.Thread(target=self._sampler, daemon=True).start()
+
+    def _position(self):
+        root = self.app.root
+        self.win.update_idletasks()
+        w = self.win.winfo_reqwidth()
+        x = root.winfo_x() - w - 6
+        if x < 0:
+            x = root.winfo_x() + root.winfo_width() + 6
+        self.win.geometry(f"+{x}+{root.winfo_y()}")
+
+    def _style_tabs(self):
+        for key, t in self.tabs.items():
+            t.config(fg=TEXT if key == self.by else DIM)
+
+    def switch(self, by):
+        self.by = by
+        self._style_tabs()
+        self._render()
+
+    def _sampler(self):
+        sampler = ProcessSampler()
+        sampler.sample()  # baseline for CPU figures
+        time.sleep(1.0)
+        while self.alive:
+            apps = sampler.sample()
+            self.app.ui(lambda a=apps: self._got(a))
+            time.sleep(2.0)
+
+    def _got(self, apps):
+        if not self.alive:
+            return
+        self.apps = apps
+        self._render()
+
+    def _render(self):
+        apps = getattr(self, "apps", None)
+        if apps is None:
+            return
+        self.items = ProcessSampler.top(apps, self.by, self.ROWS)
+        for i, (name, val, end) in enumerate(self.rows):
+            if i < len(self.items):
+                a = self.items[i]
+                label = a.name if len(a.name) <= 24 else a.name[:23] + "…"
+                if len(a.pids) > 1:
+                    label += f" ({len(a.pids)})"
+                name.config(text=label)
+                val.config(text=f"{a.cpu:.0f}%" if self.by == "cpu" else _fmt_size(a.mem))
+                end.config(text="End")
+            else:
+                name.config(text="")
+                val.config(text="")
+                end.config(text="")
+        self.footer.config(text="Grouped by app · updates every 2 s")
+
+    def end(self, i):
+        if i >= len(self.items):
+            return
+        a = self.items[i]
+        extra = f" ({len(a.pids)} processes)" if len(a.pids) > 1 else ""
+        if not messagebox.askyesno(
+                "End app", f"End {a.name}{extra}?\n\nUnsaved work in it will be lost.",
+                parent=self.win):
+            return
+
+        def work():
+            err = end_app(a)
+            if err:
+                self.app.ui(lambda: messagebox.showwarning("End app", err, parent=self.win)
+                            if self.alive else None)
+        threading.Thread(target=work, daemon=True).start()
+
+    def close(self):
+        self.alive = False
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        if self.app.popup is self:
+            self.app.popup = None
 
 
 class CustodiaWidget:
@@ -134,22 +311,31 @@ class CustodiaWidget:
         except tk.TclError:
             pass
 
+        self._ui_queue: "queue.Queue" = queue.Queue()
+        self.popup = None
+        self.sec_status = None
+        self._alert_last = {}
+        self._high = {"cpu": 0.0, "ram": 0.0}
+        self._ticks = 0
+        self._net_prev = None
+        self._scan_detail = ""
+
         self.gpu = GpuMonitor()
         self.scanner = scanner.DefenderScanner()
         psutil.cpu_percent(None)  # prime the counter
         self.cores = psutil.cpu_count(logical=False) or "?"
         self.threads = psutil.cpu_count(logical=True) or "?"
-        self._last_proc_count = 0
-        self._proc_tick = 0
+        self._proc_count = 0
+        self.sys_drive = (os.environ.get("SystemDrive", "C:") + "\\") if sys.platform == "win32" \
+            else "/"
 
         pad = int(10 * s)
-        outer = tk.Frame(self.root, bg=BG, padx=1, pady=1, highlightthickness=1,
-                         highlightbackground="#2a2e37")
+        outer = tk.Frame(self.root, bg=BG, highlightthickness=1, highlightbackground=LINE)
         outer.pack(fill="both", expand=True)
-        body = tk.Frame(outer, bg=PANEL, padx=pad, pady=int(8 * s), width=int(WIDTH * s))
+        body = tk.Frame(outer, bg=PANEL, padx=pad, pady=int(8 * s))
         body.pack(fill="both", expand=True)
-        self.body = body
         tk.Frame(body, bg=PANEL, width=int((WIDTH - 22) * s), height=0).pack()  # min width
+        self.body = body
 
         # Header
         header = tk.Frame(body, bg=PANEL)
@@ -167,14 +353,25 @@ class CustodiaWidget:
             lbl.bind("<Enter>", lambda e, w=lbl: w.config(fg=TEXT))
             lbl.bind("<Leave>", lambda e, w=lbl: w.config(fg=DIM))
 
-        self.rows = {}
-        for name in ("CPU", "RAM", "GPU"):
-            row = MetricRow(body, name, s)
+        # Alert banner (hidden until needed)
+        self.banner = tk.Label(body, text="", bg=_blend(BAD, 0.35), fg=TEXT, font=(FONT, 8, "bold"),
+                               anchor="w", justify="left", padx=int(6 * s), pady=int(3 * s),
+                               wraplength=int((WIDTH - 36) * s), cursor="hand2")
+        self.banner.bind("<Button-1>", lambda e: self._hide_banner())
+        self._banner_anchor = header
+
+        self.rows = {
+            "CPU": MetricRow(body, "CPU", s, hint="click for top apps"),
+            "RAM": MetricRow(body, "RAM", s, hint="click for top apps"),
+            "GPU": MetricRow(body, "GPU", s),
+            "NET": MetricRow(body, "NET", s, max_value=None, floor=64 * 1024),
+            "DISK": MetricRow(body, "DISK", s, graph=False),
+        }
+        for row in self.rows.values():
             row.frame.pack(fill="x", pady=(0, int(6 * s)))
-            self.rows[name] = row
 
         # Security section
-        tk.Frame(body, bg="#2a2e37", height=1).pack(fill="x", pady=(int(2 * s), int(6 * s)))
+        tk.Frame(body, bg=LINE, height=1).pack(fill="x", pady=(int(2 * s), int(6 * s)))
         sec = tk.Frame(body, bg=PANEL)
         sec.pack(fill="x")
         self.shield = tk.Label(sec, text="●", bg=PANEL, fg=DIM, font=(FONT, 9))
@@ -189,27 +386,50 @@ class CustodiaWidget:
         self.scan_btn.bind("<Button-1>", self._scan_button)
         self.scan_btn.bind("<Enter>", lambda e: self.scan_btn.config(bg="#363c4f"))
         self.scan_btn.bind("<Leave>", lambda e: self.scan_btn.config(bg="#2b3040"))
+
+        checks = tk.Frame(body, bg=PANEL, cursor="hand2")
+        checks.pack(fill="x", pady=(int(4 * s), 0))
+        self.check_labels = {}
+        for key in ("av", "fw", "defs"):
+            lbl = tk.Label(checks, text="", bg=PANEL, fg=DIM, font=(FONT, 8), cursor="hand2")
+            lbl.pack(side="left", padx=(0, int(8 * s)))
+            self.check_labels[key] = lbl
+        for w in [checks] + list(self.check_labels.values()):
+            w.bind("<Button-1>", lambda e: scanner.open_windows_security())
+
         self.status = tk.Label(body, text="", bg=PANEL, fg=DIM, font=(FONT, 8), anchor="w",
                                justify="left", wraplength=int((WIDTH - 20) * s))
-        self.status.pack(fill="x", pady=(int(4 * s), 0))
+        self.status.pack(fill="x", pady=(int(2 * s), 0))
 
         self._build_menu()
 
         drag = [body, header, self.brand, sec, self.sec_title, self.shield, self.status]
-        for row in self.rows.values():
-            drag += row.drag_targets
+        for name, row in self.rows.items():
+            for w in row.targets:
+                w.bind("<ButtonPress-1>", self._drag_start)
+                w.bind("<B1-Motion>", self._drag_move)
+                w.bind("<ButtonRelease-1>", lambda e, n=name: self._drag_end(e, n))
+                w.bind("<Button-3>", self._show_menu)
+                if name in ("CPU", "RAM"):
+                    w.config(cursor="hand2")
         for w in drag:
             w.bind("<ButtonPress-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<ButtonRelease-1>", self._drag_end)
-        for w in drag + [self.scan_btn, more]:
+        for w in drag + [self.scan_btn, more, checks, self.banner]:
             w.bind("<Button-3>", self._show_menu)
 
+        self._update_checks()
         self._place()
         self._refresh_security_idle()
+        self.security = security.SecurityMonitor(lambda st: self.ui(lambda: self._apply_security(st)))
         self._tick()
-        self._poll_scanner()
+        self._poll()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    def ui(self, fn):
+        """Run fn on the Tk thread (safe to call from worker threads)."""
+        self._ui_queue.put(fn)
 
     # ---------- window placement / dragging ----------
     def _place(self):
@@ -234,15 +454,31 @@ class CustodiaWidget:
         return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
     def _drag_start(self, e):
+        self._press = (e.x_root, e.y_root)
         self._dx = e.x_root - self.root.winfo_x()
         self._dy = e.y_root - self.root.winfo_y()
 
     def _drag_move(self, e):
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+        if self.popup:
+            self.popup._position()
 
-    def _drag_end(self, _e):
+    def _drag_end(self, e, row=None):
+        px, py = getattr(self, "_press", (e.x_root, e.y_root))
+        if abs(e.x_root - px) < 4 and abs(e.y_root - py) < 4:
+            if row in ("CPU", "RAM"):
+                self._toggle_popup("cpu" if row == "CPU" else "mem")
+            return
         self.cfg["x"], self.cfg["y"] = self.root.winfo_x(), self.root.winfo_y()
         config.save(self.cfg)
+
+    def _toggle_popup(self, by):
+        if self.popup is not None:
+            same = self.popup.by == by
+            self.popup.close()
+            if same:
+                return
+        self.popup = TopAppsPopup(self, by)
 
     # ---------- menu ----------
     def _build_menu(self):
@@ -256,10 +492,17 @@ class CustodiaWidget:
         m.add_command(label="Update virus definitions",
                       command=lambda: self._start_scan(scanner.UPDATE), state=state)
         m.add_command(label="Cancel running scan", command=self.scanner.cancel, state=state)
-        m.add_command(label="Open Windows Security",
-                      command=scanner.open_windows_security,
-                      state="normal" if sys.platform == "win32" else "disabled")
+        win = "normal" if sys.platform == "win32" else "disabled"
+        m.add_command(label="Check protection now", command=lambda: self.security.refresh_now(),
+                      state=win)
+        m.add_command(label="Open Windows Security", command=scanner.open_windows_security,
+                      state=win)
         m.add_separator()
+        m.add_command(label="Top apps by CPU", command=lambda: self._toggle_popup("cpu"))
+        m.add_command(label="Top apps by memory", command=lambda: self._toggle_popup("mem"))
+        m.add_separator()
+        self.alerts_var = tk.BooleanVar(value=bool(self.cfg["alerts"]))
+        m.add_checkbutton(label="Alerts", variable=self.alerts_var, command=self._toggle_alerts)
         self.topmost_var = tk.BooleanVar(value=bool(self.cfg["topmost"]))
         m.add_checkbutton(label="Always on top", variable=self.topmost_var,
                           command=self._toggle_topmost)
@@ -283,6 +526,12 @@ class CustodiaWidget:
             self.menu.tk_popup(e.x_root, e.y_root)
         finally:
             self.menu.grab_release()
+
+    def _toggle_alerts(self):
+        self.cfg["alerts"] = bool(self.alerts_var.get())
+        config.save(self.cfg)
+        if not self.cfg["alerts"]:
+            self._hide_banner()
 
     def _toggle_topmost(self):
         self.cfg["topmost"] = bool(self.topmost_var.get())
@@ -308,7 +557,8 @@ class CustodiaWidget:
         self._dialog(messagebox.showinfo, "About Custodia",
                      f"Custodia {__version__}\n\n"
                      f"GPU source: {self.gpu.source}\n"
-                     f"Scanner: {self.scanner.exe or 'Microsoft Defender not found'}")
+                     f"Scanner: {self.scanner.exe or 'Microsoft Defender not found'}\n"
+                     f"Settings: {config.config_dir()}")
 
     def _dialog(self, fn, *args, **kw):
         # Dialogs can hide behind a topmost borderless window; drop topmost while open.
@@ -318,16 +568,105 @@ class CustodiaWidget:
         finally:
             self.root.attributes("-topmost", bool(self.cfg["topmost"]))
 
+    # ---------- alerts ----------
+    def _alert(self, key, title, body, cooldown=ALERT_COOLDOWN):
+        if not self.cfg.get("alerts", True):
+            return
+        now = time.time()
+        if now - self._alert_last.get(key, 0) < cooldown:
+            return
+        self._alert_last[key] = now
+        notify.toast(title, body)
+        self._show_banner(f"{title}\n{body}")
+
+    def _show_banner(self, text):
+        self.banner.config(text=text)
+        if not self.banner.winfo_ismapped():
+            self.banner.pack(fill="x", pady=(0, int(6 * self.s)), after=self._banner_anchor)
+        if getattr(self, "_banner_job", None):
+            self.root.after_cancel(self._banner_job)
+        self._banner_job = self.root.after(120_000, self._hide_banner)
+
+    def _hide_banner(self):
+        self._banner_job = None
+        self.banner.pack_forget()
+
+    def _check_sustained(self, key, pct, threshold, interval_s):
+        if pct >= threshold:
+            before = self._high[key]
+            self._high[key] += interval_s
+            if before < 60 <= self._high[key]:
+                self._alert_with_top_app(key, pct)
+        elif pct < threshold - 5:
+            self._high[key] = 0.0
+
+    def _alert_with_top_app(self, key, pct):
+        def work():
+            sampler = ProcessSampler()
+            sampler.sample()
+            time.sleep(1.0)
+            apps = sampler.sample()
+            top = ProcessSampler.top(apps, "cpu" if key == "cpu" else "mem", 1)
+            if key == "cpu":
+                title = f"CPU at {pct:.0f}% for over a minute"
+                body = f"Busiest app: {top[0].name} ({top[0].cpu:.0f}%)" if top else ""
+            else:
+                title = f"Memory at {pct:.0f}% for over a minute"
+                body = f"Biggest app: {top[0].name} ({_fmt_size(top[0].mem)})" if top else ""
+            self.ui(lambda: self._alert(key, title, body + "\nClick the widget's row to see more."))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- protection status ----------
+    def _apply_security(self, st):
+        self.sec_status = st
+        self._update_checks()
+        if not self.scanner.busy:
+            self._refresh_security_idle()
+        if st.problems:
+            self._alert("protection", "Protection problem", "\n".join(st.problems),
+                        cooldown=3600)
+
+    def _update_checks(self):
+        st = self.sec_status
+        lbl = self.check_labels
+        if st is None:
+            text = "Checking protection…" if sys.platform == "win32" else \
+                "Protection status needs Windows"
+            lbl["av"].config(text=text, fg=DIM)
+            lbl["fw"].config(text="")
+            lbl["defs"].config(text="")
+            return
+
+        def mark(ok, label):
+            if ok is None:
+                return f"? {label}", DIM
+            return (f"✓ {label}", GOOD) if ok else (f"✗ {label}", BAD)
+
+        other = st.third_party_active
+        t, c = mark(st.av_ok, other if other else "Real-time")
+        lbl["av"].config(text=t[:28], fg=c)
+        t, c = mark(st.firewall_ok, "Firewall")
+        lbl["fw"].config(text=t, fg=c)
+        if other or st.sig_age_days is None:
+            lbl["defs"].config(text="")
+        else:
+            age = "today" if st.sig_age_days == 0 else f"{st.sig_age_days}d old"
+            t, c = mark(st.defs_ok, f"Defs {age}")
+            lbl["defs"].config(text=t, fg=c)
+
     # ---------- scanning ----------
     def _scan_button(self, _e):
         if self.scanner.busy:
             if self._dialog(messagebox.askyesno, "Custodia", "Cancel the running scan?"):
                 self.scanner.cancel()
         elif not self.scanner.available:
-            self._dialog(messagebox.showwarning, "Custodia",
-                         "Microsoft Defender (MpCmdRun.exe) was not found.\n\n"
-                         "If you use another antivirus, Defender's scanner is switched off "
-                         "and you should scan with that product instead.")
+            other = self.sec_status.third_party_active if self.sec_status else None
+            msg = (f"{other} is protecting this PC, so Windows has switched Microsoft "
+                   f"Defender's scanner off. Run scans from {other} instead." if other else
+                   "Microsoft Defender (MpCmdRun.exe) was not found.\n\n"
+                   "If you use another antivirus, Defender's scanner is switched off "
+                   "and you should scan with that product instead.")
+            self._dialog(messagebox.showwarning, "Custodia", msg)
         else:
             self._start_scan(scanner.QUICK)
 
@@ -356,7 +695,12 @@ class CustodiaWidget:
             self.scan_btn.config(text="Cancel")
             self.shield.config(fg=ACCENTS["CPU"])
 
-    def _poll_scanner(self):
+    def _poll(self):
+        try:
+            while True:
+                self._ui_queue.get_nowait()()
+        except queue.Empty:
+            pass
         try:
             while True:
                 ev = self.scanner.events.get_nowait()
@@ -364,14 +708,14 @@ class CustodiaWidget:
                     self._scan_detail = ev.text
                 else:
                     self._scan_finished(ev)
-        except Exception:
+        except queue.Empty:
             pass
         if self.scanner.busy:
             elapsed = int(time.time() - (self.scanner.started_at or time.time()))
             label = scanner.LABELS[self.scanner.current]
             self.status.config(text=f"{label} running… {elapsed // 60:02d}:{elapsed % 60:02d}",
                                fg=TEXT)
-        self.root.after(500, self._poll_scanner)
+        self.root.after(250, self._poll)
 
     def _scan_finished(self, ev):
         self.scan_btn.config(text="Quick scan")
@@ -380,7 +724,9 @@ class CustodiaWidget:
                                      "result": ev.text, "ok": ev.ok, "threats": ev.threats}
             config.save(self.cfg)
         self._refresh_security_idle(override=ev.text, ok=ev.ok)
+        self.security.refresh_now()
         if ev.threats:
+            notify.toast("Threats found", ev.text)
             self._dialog(messagebox.showwarning, "Custodia - threats found",
                          f"{ev.text}\n\nMicrosoft Defender has handled the detected items "
                          "according to your settings. Open Windows Security → "
@@ -388,57 +734,120 @@ class CustodiaWidget:
             scanner.open_windows_security()
 
     def _refresh_security_idle(self, override=None, ok=None):
+        st = self.sec_status
+        problems = bool(st and st.problems)
         if not self.scanner.available:
-            self.shield.config(fg=WARN)
-            self.status.config(text="Microsoft Defender not found - scanning unavailable",
-                               fg=DIM)
+            other = st.third_party_active if st else None
+            self.shield.config(fg=BAD if problems else GOOD if other else WARN)
+            self.status.config(text=f"Scans run in {other}" if other else
+                               "Microsoft Defender not found - scanning unavailable", fg=DIM)
             return
         last = self.cfg.get("last_scan")
         if override is not None:
-            self.shield.config(fg=GOOD if ok else BAD)
+            self.shield.config(fg=GOOD if ok and not problems else BAD)
             self.status.config(text=override, fg=TEXT if ok else BAD)
         elif last:
             good = last.get("ok", True)
-            self.shield.config(fg=GOOD if good else BAD)
+            self.shield.config(fg=GOOD if good and not problems else BAD)
             self.status.config(text=f"{last.get('result', '')} · {_ago(last.get('time'))}",
                                fg=DIM if good else BAD)
         else:
-            self.shield.config(fg=GOOD)
-            self.status.config(text="Defender ready · no scan run yet", fg=DIM)
+            self.shield.config(fg=BAD if problems else GOOD)
+            self.status.config(text="No scan run yet", fg=DIM)
 
     # ---------- stats loop ----------
     def _tick(self):
+        interval_s = int(self.cfg.get("interval_ms", 1000)) / 1000.0
+        self._ticks += 1
+
         cpu = psutil.cpu_percent(None)
-        self._proc_tick -= 1
-        if self._proc_tick <= 0:
-            self._last_proc_count = len(psutil.pids())
-            self._proc_tick = 5
-        self.rows["CPU"].update(cpu, f"{self.cores}C / {self.threads}T \u00B7 "
-                                     f"{self._last_proc_count} processes")
+        if self._ticks % 5 == 1:
+            self._proc_count = len(psutil.pids())
+        self.rows["CPU"].set(f"{cpu:.0f}%", _level_color(cpu),
+                             f"{self.cores}C / {self.threads}T · {self._proc_count} processes",
+                             cpu)
+        self._check_sustained("cpu", cpu, float(self.cfg.get("alert_cpu", 95)), interval_s)
 
         vm = psutil.virtual_memory()
         used = vm.total - vm.available
-        self.rows["RAM"].update(vm.percent, f"{_fmt_gb(used)} / {_fmt_gb(vm.total)} GB in use")
+        self.rows["RAM"].set(f"{vm.percent:.0f}%", _level_color(vm.percent),
+                             f"{_fmt_gb(used)} / {_fmt_gb(vm.total)} GB in use", vm.percent)
+        self._check_sustained("ram", vm.percent, float(self.cfg.get("alert_ram", 90)), interval_s)
 
+        self._tick_gpu()
+        self._tick_net()
+        if self._ticks % 30 == 1:
+            self._tick_disk()
+
+        if not self.scanner.busy and self._ticks % 60 == 0:
+            self._refresh_security_idle()  # keeps "x min ago" fresh
+        self.root.after(int(interval_s * 1000), self._tick)
+
+    def _tick_gpu(self):
         g = self.gpu.read()
         name = self.gpu.name if len(self.gpu.name) <= 26 else self.gpu.name[:25] + "…"
         if g is None:
-            detail = name if self.gpu.available else "No supported GPU counters"
-            if self.gpu.available:
-                detail += " · starting…"
-            self.rows["GPU"].update(None, detail)
-        else:
-            mem = ""
-            if g.mem_used is not None and g.mem_total:
-                mem = f" · {_fmt_gb(g.mem_used)}/{_fmt_gb(g.mem_total)} GB"
-            elif g.mem_used is not None:
-                mem = f" · {_fmt_gb(g.mem_used)} GB VRAM"
-            self.rows["GPU"].update(g.util, name + mem)
+            detail = name + " · starting…" if self.gpu.available else \
+                "No supported GPU counters"
+            self.rows["GPU"].set("n/a", DIM, detail, 0)
+            return
+        mem = ""
+        if g.mem_used is not None and g.mem_total:
+            mem = f" · {_fmt_gb(g.mem_used)}/{_fmt_gb(g.mem_total)} GB"
+        elif g.mem_used is not None:
+            mem = f" · {_fmt_gb(g.mem_used)} GB VRAM"
+        self.rows["GPU"].set(f"{g.util:.0f}%", _level_color(g.util), name + mem, g.util)
 
-        self._idle_tick = getattr(self, "_idle_tick", 0) + 1
-        if not self.scanner.busy and self.cfg.get("last_scan") and self._idle_tick % 60 == 0:
-            self._refresh_security_idle()  # keeps "x min ago" fresh
-        self.root.after(int(self.cfg.get("interval_ms", 1000)), self._tick)
+    def _tick_net(self):
+        try:
+            io = psutil.net_io_counters()
+        except Exception:
+            io = None
+        now = time.monotonic()
+        if io is None:
+            self.rows["NET"].set("n/a", DIM, "", 0)
+            return
+        if self._net_prev is None:
+            self._net_prev = (now, io.bytes_recv, io.bytes_sent)
+            self.rows["NET"].set("↓ 0 B/s", TEXT, "↑ 0 B/s", 0)
+            return
+        t0, r0, s0 = self._net_prev
+        dt_s = max(now - t0, 1e-3)
+        down = max(io.bytes_recv - r0, 0) / dt_s
+        up = max(io.bytes_sent - s0, 0) / dt_s
+        self._net_prev = (now, io.bytes_recv, io.bytes_sent)
+        self.rows["NET"].set(f"↓ {_fmt_rate(down)}", TEXT, f"↑ {_fmt_rate(up)} upload",
+                             down)
+
+    def _tick_disk(self):
+        drives = []
+        sys_pct = None
+        sys_free_pct = None
+        for part in psutil.disk_partitions(all=False):
+            if "cdrom" in part.opts or not part.fstype:
+                continue
+            try:
+                u = psutil.disk_usage(part.mountpoint)
+            except (OSError, PermissionError):
+                continue
+            label = part.mountpoint.rstrip("\\") if sys.platform == "win32" else part.mountpoint
+            if os.path.normcase(part.mountpoint) == os.path.normcase(self.sys_drive):
+                sys_pct = u.percent
+                sys_free_pct = 100.0 - u.percent
+                drives.insert(0, (label, u.free))
+            else:
+                drives.append((label, u.free))
+        if sys_pct is None:
+            self.rows["DISK"].set("n/a", DIM, "", None)
+            return
+        detail = " · ".join(f"{d}: {_fmt_size(free)} free" for d, free in drives[:3])
+        self.rows["DISK"].set(f"{sys_pct:.0f}%", _level_color(sys_pct), detail)
+        limit = float(self.cfg.get("alert_disk_free", 10))
+        if sys_free_pct is not None and sys_free_pct < limit:
+            self._alert("disk", f"Drive {drives[0][0]} is almost full",
+                        f"Only {sys_free_pct:.0f}% ({_fmt_size(drives[0][1])}) free. "
+                        "Windows slows down and updates fail when it fills up.",
+                        cooldown=6 * 3600)
 
     def quit(self):
         try:
@@ -446,6 +855,8 @@ class CustodiaWidget:
             config.save(self.cfg)
         except tk.TclError:
             pass
+        if self.popup:
+            self.popup.close()
         self.gpu.close()
         self.root.destroy()
 

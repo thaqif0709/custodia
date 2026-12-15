@@ -5,7 +5,12 @@ and runs **virus/malware scans** with the Microsoft Defender engine already buil
 
 ![layout](docs/widget.png)
 
-- Live CPU, RAM and GPU percentages with a 60-second history graph
+- Live CPU, RAM, GPU and network usage with 60-second history graphs, plus free space per drive
+- Click CPU or RAM to see the 5 apps using the most, grouped like Task Manager, with an End button
+- Protection status at a glance: Defender real-time protection, firewall, and virus-definition age
+  (or the name of your third-party antivirus)
+- Alerts (Windows notification + banner in the widget) when CPU or RAM stays high for a minute,
+  the Windows drive is almost full, or protection is switched off
 - GPU: NVIDIA via NVML (usage + VRAM), or AMD/Intel/NVIDIA via the Windows GPU counters Task Manager uses
 - Quick scan, full scan, scan a file or folder, update virus definitions
 - Borderless, draggable, remembers its position; adjustable opacity; optional start with Windows
@@ -41,7 +46,9 @@ Double-click `build.bat`. It produces `dist\Custodia.exe`, which runs on PCs wit
 | --- | --- |
 | Move | Drag anywhere on the widget |
 | Menu (scans, opacity, startup, exit) | Right-click, or click `⋯` |
+| Top apps | Click the CPU or RAM row |
 | Quick scan / cancel | The button in the Protection row |
+| Open Windows Security | Click the ✓/✗ protection line |
 | Close | `✕` |
 
 To check that detection works, save the harmless
@@ -50,6 +57,13 @@ Defender should report one threat.
 
 Settings live in `%APPDATA%\Custodia\config.json`. "Start with Windows" adds a value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (no admin rights needed).
+
+## Alerts
+
+Thresholds live in `config.json`: `alert_cpu` (95), `alert_ram` (90), `alert_disk_free` (10 % free).
+Each alert repeats at most every 15 minutes; turn them all off with *Alerts* in the menu.
+Notifications show "Windows PowerShell" as their sender, because that is how an app without
+an installer is allowed to send them.
 
 ## Notes
 
