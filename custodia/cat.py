@@ -1166,7 +1166,7 @@ class Cat:
         head = sk["head"]
         roll = p["roll"] + self.shake * 9 * math.sin(now * 40 + 1)
         fx, fy = p["lx"] * 5.4, p["ly"] * 2.6 - 1.4
-        bow_local = (6.6 - p["lx"] * 2.0, 15.8)
+        bow_local = (11.0 - p["lx"] * 2.0, 13.6)   # at the base of the front ear
         bx_, by_ = _rotate([bow_local], roll)[0]
         bow_at = (head[0] + bx_, head[1] + by_)
 
@@ -1250,40 +1250,6 @@ class Cat:
         poly([C(4, -1.5), C(10, -3.5), C(cl - 3.0, -2.5 + flut), hem1, C(10, 5.2), top1], CAPE_SH,
              outline="")
         line([C(7, -5.5), C(cl * 0.55, -8.0), C(cl - 3.5, -8.5)], CAPE_SH, 1.2, smooth=True)
-
-        # tail: a fluffy chain of segments that curls, swishes and puffs up
-        trx, try_ = B([TAIL_ROOT])[0]
-        n = 8
-        ang0 = 180 - p["tlift"] + sk["lean"] * 0.4
-        puff = p["tpuff"]
-        pts = [(trx, try_)]
-        for i in range(1, n + 1):
-            f = i / n
-            a2 = ang0 - p["tcurl"] * f + self.tail * f \
-                + p["tswish"] * f * math.sin(now * p["tfreq"] * 2 - i * 0.55) \
-                + (2.2 * d * self.lag * f if mode == "held" else 0.0)
-            a2 = math.radians(a2)
-            x2, y2 = pts[-1][0] + 3.8 * math.cos(a2), pts[-1][1] + 3.8 * math.sin(a2)
-            if grounded and y2 < 2.6:
-                y2 = 2.6
-            pts.append((x2, y2))
-        left, right = [], []
-        for i, (x2, y2) in enumerate(pts):
-            x0, y0 = pts[max(i - 1, 0)]
-            x1, y1 = pts[min(i + 1, n)]
-            ln = math.hypot(x1 - x0, y1 - y0) or 1.0
-            f = i / n
-            r = (2.8 + 3.0 * math.sin(math.pi * min(1.0, f * 1.15)) ** 0.8) * (1 + 0.6 * puff)
-            if 0 < i < n:          # long fur: a slightly ragged edge, spikier when puffed
-                r += (0.35 + 0.9 * puff) * (1 if i % 2 else -0.6)
-            tx, ty = -(y1 - y0) / ln, (x1 - x0) / ln
-            left.append((x2 + tx * r, y2 + ty * r))
-            right.append((x2 - tx * r, y2 - ty * r))
-        endx, endy = pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]
-        cap_pt = (pts[-1][0] + endx * 0.9, pts[-1][1] + endy * 0.9)
-        poly(left + [cap_pt] + right[::-1], FUR, smooth=True)
-        poly([pts[2], right[3], right[4], right[5], pts[6], pts[4]], FUR_SH, outline="", smooth=True)
-        poly([left[n - 1], left[n], cap_pt, right[n], right[n - 1]], CREAM, outline="", smooth=True)
 
         poly(B(PELVIS), FUR)
         leg(0.0, True)
