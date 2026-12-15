@@ -36,6 +36,14 @@ A security-camera-headed ostrich patrols the bottom of your screen, just above t
 | Sprinting with a speech bubble | An alert just fired, or a threat was found |
 
 Hover it for quick stats, click it to show or hide the widget, right-click for the menu.
+
+**Grab it.** Press and drag the ostrich to carry it anywhere on screen. It dangles by the
+scruff of its neck, kicks, swings when you move fast and complains about it. Let go and it
+falls back to the taskbar, lands in a puff of dust, shakes itself off and glares at you
+before going back to its patrol. A plain click still shows or hides the widget.
+
+![grab and drop](docs/ostrich-drag.png)
+
 It hides itself while a game, video or presentation is full screen. Turn it off or change
 its size with *Show ostrich* and *Ostrich size* in the menu. Untick *Ostrich always on top*
 to let your other windows cover it, so it only shows on the desktop and around them.
@@ -63,6 +71,19 @@ off and the scan buttons will report an error: scan with that product instead.
 ## Build a standalone .exe
 
 Double-click `build.bat`. It produces `dist\Custodia.exe`, which runs on PCs without Python.
+
+## Glass
+
+![frosted glass](docs/glass.png)
+
+Custodia's windows are frosted glass: whatever is behind them shows through, blurred and
+tinted, and the glass updates as you move the widget or the content behind it changes.
+Corners are rounded (Windows 11 rounds them natively; on Windows 10 Custodia clips them).
+
+To see behind itself, Custodia asks Windows to leave its own windows out of screen capture.
+A side effect is that **Custodia doesn't appear in screenshots, recordings or screen
+sharing while glass is on**. Untick *Glass effect* in the menu to switch to a plain dark
+background; Custodia then shows up in captures again.
 
 ## Using the widget
 

@@ -10,6 +10,9 @@ Moods:
   stare   - CPU is very busy: stops and stares at you with its red light on
   run     - an alert fired: sprints across the screen with a speech bubble
 Click it to show/hide the widget; hover it for a quick stats bubble; right-click for the menu.
+Grab it and drag to pick it up by the scruff: it dangles and kicks (swinging when you move
+it fast), complains, and when let go falls back to the taskbar, lands in a puff of dust,
+shakes itself off and glares at the cursor before getting back to work.
 """
 import math
 import random
@@ -30,6 +33,7 @@ CAM_DARK = "#1b1f27"
 GLASS = "#6fa8ff"
 LED_RED = "#ff3b30"
 LED_GREEN = "#34c759"
+LED_AMBER = "#ffb020"
 BEAM = "#59d2ff"
 BUBBLE = "#1d2027"
 BUBBLE_EDGE = "#3a3f4b"
@@ -49,10 +53,19 @@ CAM_HI = "#ffffff"
 CAM_MID = "#8d95a2"
 LENS_IN = "#2d3646"
 SHADOW = "#0e1014"
+DUST = ("#a89c88", "#c8bfae")
 
 FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 FPS_MS = 50
 CAM_SCALE = 1.3   # camera head size relative to the body
+DRAG_START = 5    # pixels the mouse must move with the button down before it's a drag
+GRAVITY = 2600.0  # screen pixels / s^2 when dropped
+DRAG_MODES = ("held", "fall", "land")
+HELD_QUIPS = ("Hey!", "Put me down!", "I'm on duty!", "Unhand me!", "Whoa!",
+              "Not the feathers!", "I can walk, you know.")
+SHAKE_QUIPS = ("Stop shaking me!", "Dizzy\u2026")
+FALL_QUIPS = ("Waaah!", "Whoaaa!", "Incoming!")
+LAND_QUIPS = ("Hmph.", "Rude.", "I saw that.", "Back on patrol.", "Was that necessary?")
 
 
 def work_area(root):
@@ -181,6 +194,8 @@ TOE = 11.0
 WALK_STRIDE, RUN_STRIDE = 38.0, 76.0   # ground covered per full step cycle
 WALK_DUTY, RUN_DUTY = 0.62, 0.36       # part of the cycle a foot spends on the ground
 HEAD = (22.0, 108.0)
+LIFT_HELD = 20.0          # how far the hip rises while dangling, so the feet fit
+SCRUFF = (11.0, 27.0)     # body-local point it is held by (top of the back, at the neck)
 
 # ---- static feather geometry, relative to HIP (built once) ----
 _BODY = (-4.0, 12.0, 28.0, 16.5, 0.10)
@@ -236,12 +251,15 @@ class Mascot:
         self.c = tk.Canvas(self.win, width=self.W, height=self.H, bg=KEY,
                            highlightthickness=0, bd=0, cursor="hand2")
         self.c.pack()
-        self.c.bind("<ButtonRelease-1>", lambda e: app.toggle_widget())
+        self.c.bind("<ButtonPress-1>", self._on_press)
+        self.c.bind("<B1-Motion>", self._on_motion)
+        self.c.bind("<ButtonRelease-1>", self._on_release)
         self.c.bind("<Button-3>", app._show_menu)
         self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
         self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
 
-        self.left, _top, self.right, self.bottom = work_area(app.root)
+        self.left, self.top, self.right, self.bottom = work_area(app.root)
+        self.wy = float(self.bottom)     # screen y of the window's bottom edge
         lo, hi = self._limits()
         self.x = min(max(x, lo), hi) if x is not None else random.uniform(lo, hi)
         self.dir = direction or random.choice((-1, 1))
@@ -282,6 +300,36 @@ class Mascot:
         self._last_geom = None
         self._px = int(self.x - self.W / 2)
         self._next_fs_check = 0.0
+        # grab and drag
+        self._press = None      # where button 1 went down, until it comes back up
+        self.dragging = False
+        self.drag_t0 = 0.0
+        self.grab = (0.0, 0.0)  # canvas point that was under the cursor when picked up
+        self._pivot = (self.W / 2, self.H / 2)   # canvas point the body swings about
+        self._cursor = (0, 0)
+        self._lost_since = None
+        self.fvx = self.fvy = 0.0                # falling velocity (screen px/s)
+        self.wvx = self.wvy = 0.0                # smoothed window velocity
+        self._wprev = (self.x, self.wy)
+        self.swing = self.swing_v = 0.0          # pendulum angle (rad, + = feet to the right)
+        self.lag = self.lag_v = 0.0              # extra leg/neck lag (model units, screen sign)
+        self.lift = 0.0         # hip raised (dangling) or lowered (landing squat)
+        self.squash = 0.0       # body squash (-) / stretch (+)
+        self.puff = 0.0         # feathers puffed up in alarm
+        self.dangle = 0.0       # 0 = legs on the ground, 1 = legs hanging free
+        self.kick_ph = 0.0
+        self.kick_amp = 0.0
+        self._burst_until = 0.0
+        self._next_burst = 0.0
+        self.land_t0 = 0.0
+        self.land_s = 0.0
+        self.dust_t0 = -100.0
+        self.dust_s = 0.0
+        self.glare_pitch = 0.0
+        self._glaring = False
+        self.quip_text = ""
+        self.quip_until = 0.0
+        self._next_quip = 0.0
         self._place()
         self._frame()
 
@@ -354,6 +402,229 @@ class Mascot:
             self.target = self._pick_target(120 * k)
             self.speed = 42
 
+    # ---------- grab and drag ----------
+    def _on_press(self, e):
+        self._press = (e.x_root, e.y_root)
+        self.dragging = False
+
+    def _on_motion(self, e):
+        if self._press is None:
+            return
+        self._cursor = (e.x_root, e.y_root)
+        now = time.monotonic()
+        if not self.dragging:
+            if math.hypot(e.x_root - self._press[0], e.y_root - self._press[1]) < DRAG_START:
+                return
+            self._pick_up(now)
+        self._follow(now)
+
+    def _on_release(self, e):
+        self._press = None
+        if self.dragging:
+            self.dragging = False
+            self._cursor = (e.x_root, e.y_root)
+            self._drop(time.monotonic())
+        else:
+            self.app.toggle_widget()
+
+    def _quip(self, options, seconds):
+        choices = [q for q in options if q != self.quip_text] or list(options)
+        self.quip_text = random.choice(choices)
+        self.quip_until = time.monotonic() + seconds
+
+    def _pick_up(self, now):
+        self.dragging = True
+        self.mode, self.target, self.speed, self.vel = "held", None, 0.0, 0.0
+        self.drag_t0 = now
+        self._lost_since = None
+        left, top = int(self.x - self.W / 2), int(self.wy - self.H)
+        self.grab = (self._cursor[0] - left, self._cursor[1] - top)
+        self._pivot = self.grab
+        self.kick_amp = 1.0
+        self._next_burst = now + random.uniform(3.0, 6.0)
+        self._wprev = (self.x, self.wy)
+        if random.random() < 0.75:
+            self._quip(HELD_QUIPS, 1.8)
+        self._next_quip = now + random.uniform(3.5, 7.0)
+        try:
+            self.c.configure(cursor="fleur")
+        except tk.TclError:
+            pass
+
+    def _scruff(self, now):
+        """Where the scruff of the neck is on the canvas (unrotated)."""
+        px, py, pitch = self._hip(now)
+        a = math.radians(pitch)
+        sx, sy = SCRUFF
+        mx = px + sx * math.cos(a) - sy * math.sin(a)
+        my = py + sx * math.sin(a) + sy * math.cos(a)
+        return self.W / 2 + self.dir * mx * self.k, self.H - 4 * self.k - my * self.k
+
+    def _follow(self, now):
+        """Keep the grab point under the cursor; it slides to the scruff just after pickup."""
+        if self.mode != "held":
+            return
+        w = _smooth((now - self.drag_t0) / 0.3)
+        sx, sy = self._scruff(now)
+        gx, gy = _lerp(self.grab[0], sx, w), _lerp(self.grab[1], sy, w)
+        self._pivot = (gx, gy)
+        left = min(max(self._cursor[0] - gx, self.left), self.right - self.W)
+        top = min(max(self._cursor[1] - gy, self.top - 36 * self.k), self.bottom - self.H)
+        self.x, self.wy = left + self.W / 2, top + self.H
+        if not self.hidden:
+            self._place()
+
+    def _drop(self, now):
+        try:
+            self.c.configure(cursor="hand2")
+        except tk.TclError:
+            pass
+        k = self.k
+        rem = self.bottom - self.wy
+        if rem < 8 * k:          # already standing on the taskbar: no fall
+            self._land(now, 0.3)
+            return
+        self.mode = "fall"
+        self.fvx = max(-900.0, min(900.0, self.wvx * 0.7))
+        self.fvy = max(-450.0, min(350.0, self.wvy * 0.5))
+        if rem > 150 * k and random.random() < 0.45:
+            self._quip(FALL_QUIPS, 1.2)
+
+    def _land(self, now, strength):
+        self.mode = "land"
+        self.land_t0 = self.dust_t0 = now
+        self.land_s = self.dust_s = strength
+        self.wy = float(self.bottom)
+        lo, hi = self._limits()
+        self.x = min(max(self.x, lo), hi)
+        self.fvx = self.fvy = 0.0
+        self._glaring = False
+
+    def _button_lost(self, now):
+        """Windows can swallow the button-up (e.g. a focus change mid-drag). Check the
+        real button state so the ostrich is never left stuck to the cursor."""
+        if sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            vk = 2 if u.GetSystemMetrics(23) else 1   # SM_SWAPBUTTON -> physical button
+            down = u.GetAsyncKeyState(vk) & 0x8000
+        except Exception:
+            return False
+        if down:
+            self._lost_since = None
+            return False
+        if self._lost_since is None:
+            self._lost_since = now
+        return now - self._lost_since > 0.3
+
+    def _drag_step(self, now, dt):
+        """Held / falling / landing: no walking, just the physics and the timeline."""
+        k = self.k
+        self.target, self.speed, self.vel = None, 0.0, 0.0
+        if self.mode == "held" and self._button_lost(now):
+            self._press, self.dragging = None, False
+            self._drop(now)
+        lift_goal, lift_rate, dangle_goal = 0.0, 9.0, 0.0
+        if self.mode == "held":
+            self._follow(now)
+            ht = now - self.drag_t0
+            if now >= self._next_burst:
+                self._burst_until = now + 0.9
+                self._next_burst = now + random.uniform(3.5, 7.0)
+            burst = 1.0 if now < self._burst_until else 0.0
+            sp = math.hypot(self.wvx, self.wvy) / k
+            frantic = math.exp(-ht / 1.4)
+            goal = min(1.0, 0.35 + 0.65 * frantic + 0.5 * burst + sp / 1500)
+            self.kick_amp += (goal - self.kick_amp) * min(1.0, dt * 5)
+            self.kick_ph += (1.4 + 4.6 * frantic + 3.0 * burst + min(3.0, sp / 400)) * dt
+            if now >= self._next_quip:
+                self._next_quip = now + random.uniform(4.0, 8.0)
+                if random.random() < 0.55:
+                    self._quip(HELD_QUIPS, 1.8)
+            if sp > 1800 and self.quip_until < now:
+                self._quip(SHAKE_QUIPS, 1.5)
+                self._next_quip = now + 4.0
+            lift_goal, dangle_goal = LIFT_HELD, 1.0
+        elif self.mode == "fall":
+            self.fvy = min(self.fvy + GRAVITY * k * dt, 2400 * k)
+            self.fvx *= math.exp(-1.5 * dt)
+            lo, hi = self._limits()
+            self.x += self.fvx * dt
+            if not lo <= self.x <= hi:
+                self.x, self.fvx = min(max(self.x, lo), hi), 0.0
+            self.wy += self.fvy * dt
+            rem = self.bottom - self.wy
+            if rem <= 0:
+                self._land(now, min(1.0, max(0.3, self.fvy / (1100 * k))))
+            else:
+                # reach the legs down just before touching the ground
+                t_hit = rem / self.fvy if self.fvy > 0 else 1.0
+                w = _smooth(1 - t_hit / 0.16)
+                lift_goal, lift_rate = _lerp(LIFT_HELD - 4, 1.0, w), 9 + 40 * w
+                dangle_goal = 1 - w
+                self.kick_ph += 9 * dt
+        if self.mode == "land":
+            t, s = now - self.land_t0, self.land_s
+            # knees take the impact, a little rebound, then settle
+            if t < 0.09:
+                dip = -13 * s * math.sin(math.pi / 2 * t / 0.09)
+            elif t < 0.36:
+                u = (t - 0.09) / 0.27
+                dip = _lerp(-13 * s, 2.5 * s, _smooth(u))
+            elif t < 0.56:
+                dip = 2.5 * s * (1 - _smooth((t - 0.36) / 0.2))
+            else:
+                dip = 0.0
+            self.lift = dip
+            self.squash = 0.13 * dip / 13 if dip < 0 else 0.03 * dip / 2.5
+            if t >= 1.65 and not self._glaring:
+                self._glaring = True
+                try:
+                    ptr_x, _ = self.win.winfo_pointerxy()
+                    if abs(ptr_x - self.x) > 12 * k:
+                        self.dir = 1 if ptr_x > self.x else -1
+                except tk.TclError:
+                    pass
+                if random.random() < 0.5:
+                    self._quip(LAND_QUIPS, 1.6)
+            if self._glaring:
+                try:
+                    ptr_x, ptr_y = self.win.winfo_pointerxy()
+                    camx = self.x + self.dir * (self.hx + 8) * k
+                    camy = self.wy - 4 * k - (self.hy + 6) * k
+                    ang = math.degrees(math.atan2(camy - ptr_y, max(abs(ptr_x - camx), 1.0)))
+                    self.glare_pitch = max(-45.0, min(55.0, ang))
+                except tk.TclError:
+                    pass
+            if t >= 3.1 or (t > 0.6 and self.alarm_until > now):
+                self.lift = self.squash = 0.0
+                self._stand(now, random.uniform(1.2, 2.5))
+        else:
+            self.lift += (lift_goal - self.lift) * min(1.0, dt * lift_rate)
+            self.squash = 0.0
+        self.dangle += (dangle_goal - self.dangle) * min(1.0, dt * (10 if dangle_goal else 22))
+        if self.mode == "fall" and dangle_goal < self.dangle:
+            self.dangle = dangle_goal
+        if self.mode in ("fall", "land"):
+            self._pivot = self._scruff(now)
+
+        # how fast the window is moving, and the pendulum swing that drives
+        dt = max(dt, 1e-3)
+        vx, vy = (self.x - self._wprev[0]) / dt, (self.wy - self._wprev[1]) / dt
+        self._wprev = (self.x, self.wy)
+        a = min(1.0, dt * 12)
+        nvx = self.wvx + (vx - self.wvx) * a
+        drive = (nvx - self.wvx) / dt if self.mode == "held" else 0.0
+        self.wvx = nvx
+        self.wvy += (vy - self.wvy) * a
+        damp = {"held": 4.0, "fall": 5.0}.get(self.mode, 14.0)
+        self.swing_v += (-30 * self.swing - damp * self.swing_v - drive * 0.0033 / k) * dt
+        self.swing = max(-0.45, min(0.45, self.swing + self.swing_v * dt))
+        self.lag_v += (-90 * self.lag - (damp + 3) * self.lag_v - drive * 0.1 / k) * dt
+        self.lag = max(-14.0, min(14.0, self.lag + self.lag_v * dt))
+
     def _frame(self):
         if not self.alive:
             return
@@ -365,14 +636,32 @@ class Mascot:
             self._next_fs_check = now + 2.0
             busy = fullscreen_app_running()
             if busy and not self.hidden:
+                if self.mode == "held":
+                    self._press, self.dragging = None, False
+                    self._drop(now)
                 self.win.withdraw()
                 self.hidden = True
             elif not busy and self.hidden:
                 self.win.deiconify()
                 self.hidden = False
 
-        self._think(now)
         k = self.k
+        if self.mode in DRAG_MODES:
+            self._drag_step(now, dt)
+            self.amp += (0.0 - self.amp) * min(1.0, dt * 8)
+            self.runb += (0.0 - self.runb) * min(1.0, dt * 6)
+            self._px = int(self.x - self.W / 2)
+            self._animate(now, dt)
+            if not self.hidden:
+                self._place()
+                self._draw(now)
+            self.win.after(FPS_MS, self._frame)
+            return
+        self.wy = float(self.bottom)
+        self._wprev = (self.x, self.wy)
+        self.wvx = self.wvy = self.swing = self.swing_v = self.lag = self.lag_v = 0.0
+        self.lift = self.squash = self.dangle = 0.0
+        self._think(now)
         moving = False
         if self.target is not None and self.speed > 0:
             dx = self.target - self.x
@@ -410,7 +699,7 @@ class Mascot:
         self.win.after(FPS_MS, self._frame)
 
     def _place(self):
-        geom = f"{self.W}x{self.H}+{int(self.x - self.W / 2)}+{int(self.bottom - self.H)}"
+        geom = f"{self.W}x{self.H}+{int(self.x - self.W / 2)}+{int(self.wy - self.H)}"
         if geom != self._last_geom:
             self.win.geometry(geom)
             self._last_geom = geom
@@ -452,6 +741,27 @@ class Mascot:
             pitch, body = -34 + 6 * math.sin(now * 2.2), -4.0
         elif mode == "run":
             hx, hy, pitch, body = hx + 17, hy - 15, -7.0, -12.0
+        elif mode == "held":
+            # dangling: tail end hangs low, camera nervously looks around and down
+            ht = now - self.drag_t0
+            hx, hy = hx + 7 + self.dir * self.lag * 0.5, hy - 11
+            body = 17 + 3 * self.kick_amp * math.sin(2 * math.pi * self.kick_ph)
+            s = math.sin(ht * 1.15 - 0.4)
+            pitch = -42 + 30 * math.copysign(_smooth(abs(s) * 1.6), s)
+            front = 3.4 < ht % 5.6 < 4.4
+            roll = 8 * math.sin(now * 2.1)
+        elif mode == "fall":
+            hx, hy, pitch, body = hx + 7, hy - 3, -58.0, -8.0
+        elif mode == "land":
+            t = now - self.land_t0
+            if t < 0.6:
+                hx, hy, pitch, body = hx + 4, hy - 6 * self.land_s, -30.0, -9.0
+            elif t < 1.65:
+                ruffle = math.sin(math.pi * (t - 0.6) / 1.05)
+                pitch, hy = 6.0, hy - 1.5 * ruffle
+            else:
+                # glare at whoever did that
+                hx, hy, pitch, body = hx + 7, hy + 1, self.glare_pitch, -5.0
         else:
             hx, hy = hx + 2, hy - 1
             pitch, body = -6 + 3 * math.sin(now * 1.3), -3.0
@@ -463,16 +773,45 @@ class Mascot:
         self.roll += (roll - self.roll) * a
         self.ruffle += (ruffle - self.ruffle) * min(1.0, dt * 14)
         self.turn += ((1.0 if front else 0.0) - self.turn) * min(1.0, dt * 11)
+        self.puff += ((1.0 if mode in ("held", "fall") else 0.0) - self.puff) * min(1.0, dt * 6)
 
         # tail plumes: a loose spring kicked by the body's bounce and by speeding up/slowing
         bob = self._bob()
         dt = max(dt, 1e-3)
         kick = -0.55 * (bob - self._bob_prev) / dt - 0.035 * (self.vel - self._vel_prev) / dt
         self._bob_prev, self._vel_prev = bob, self.vel
-        goal = max(-28.0, min(28.0, kick - 16 * self.runb))
+        goal = max(-28.0, min(28.0, kick - 16 * self.runb - 22 * self.dangle * (mode == "fall")))
         self.tail_v += (95 * (goal - self.tail) - 7.5 * self.tail_v) * dt
         self.tail += self.tail_v * dt
         self.tail = max(-40.0, min(40.0, self.tail))
+
+    def _hip(self, now):
+        """Hip position (model units) and body pitch for this frame."""
+        amp, rb = self.amp, self.runb
+        shake = self.ruffle * math.sin(now * 38)
+        # idle life: slow weight shift from leg to leg and a breath
+        rest = (1 - amp) * (1 - self.dangle)
+        sway = rest * 1.4 * math.sin(now * 0.55)
+        breath = (1 - amp) * 0.6 * math.sin(now * (1.7 + 4 * self.puff))
+        px = HIP[0] + sway + 2.0 * rb
+        py = HIP[1] + self._bob() + breath - rest * 0.5 * abs(sway) + self.lift
+        pitch = self.body_pitch + amp * 1.6 * math.sin(4 * math.pi * self.phase) + shake * 1.2
+        return px, py, pitch
+
+    def _dangle_foot(self, near, hx, hy, now):
+        """Toe-joint position and toe angle (radians) of a leg hanging free."""
+        if self.mode == "fall":
+            # legs spread and flailing
+            f = now * 14 + (0.0 if near else 2.3)
+            if near:
+                return hx + 21 + 6 * math.sin(f), hy - 38 + 6 * math.cos(f), math.radians(20 + 30 * math.sin(f))
+            return hx - 19 + 6 * math.sin(f), hy - 36 + 6 * math.cos(f), math.radians(60 + 30 * math.sin(f))
+        # paddling: alternate kicks, toes curled under
+        f = 2 * math.pi * self.kick_ph + (0.0 if near else math.pi)
+        a = self.kick_amp
+        jx = hx + (4.0 if near else 0.0) + a * 12 * math.sin(f) + self.dir * self.lag
+        jy = hy - 48 + a * 13 * max(0.0, math.cos(f)) ** 1.5
+        return jx, jy, math.radians(100 + 22 * a * math.sin(f + 1.0))
 
     def _bob(self):
         """Body height change through the step: up over a planted leg when walking,
@@ -505,11 +844,18 @@ class Mascot:
         c.delete("all")
         cx, ground = self.W / 2, self.H - 4 * k
         d = self.dir
+        rot = abs(self.swing) > 1e-3
+        cr, sr = math.cos(self.swing), math.sin(self.swing)
+        gx, gy = self._pivot
 
         def T(pts):
             out = []
             for x, y in pts:
-                out += [cx + d * x * k, ground - y * k]
+                sx, sy = cx + d * x * k, ground - y * k
+                if rot:     # swinging from the hand that holds it
+                    dx, dy = sx - gx, sy - gy
+                    sx, sy = gx + dx * cr + dy * sr, gy - dx * sr + dy * cr
+                out += [sx, sy]
             return out
 
         def poly(pts, fill, outline=OUT, width=1.0, **kw):
@@ -523,23 +869,30 @@ class Mascot:
         ruf = self.ruffle
         shake = ruf * math.sin(now * 38)
         bob = self._bob()
-        # idle life: slow weight shift from leg to leg and a breath
-        rest = 1 - amp
-        sway = rest * 1.4 * math.sin(now * 0.55)
-        breath = rest * 0.6 * math.sin(now * 1.7)
-        px, py = HIP[0] + sway + 2.0 * rb, HIP[1] + bob + breath - rest * 0.5 * abs(sway)
-        pitch = self.body_pitch + amp * 1.6 * math.sin(4 * math.pi * ph) + shake * 1.2
+        mode = self.mode
+        dg = self.dangle
+        px, py, pitch = self._hip(now)
         ar = math.radians(pitch)
         cb, sb = math.cos(ar), math.sin(ar)
+        sqy = 1 + self.squash
+        sqx = 1 - 0.6 * self.squash
 
         def B(pts, sc=1.0, o=BODY_C):
             """Body-local points -> model space (optionally puffed up around the body centre)."""
             if sc != 1.0:
                 pts = [(o[0] + (x - o[0]) * sc, o[1] + (y - o[1]) * sc) for x, y in pts]
+            if sqy != 1.0:
+                pts = [(x * sqx, y * sqy) for x, y in pts]
             return [(px + x * cb - y * sb, py + x * sb + y * cb) for x, y in pts]
 
         # LED state
-        if self.mode in ("stare", "run"):
+        if mode == "held":
+            led = LED_AMBER if int(now * 4) % 2 == 0 else LED_RED
+        elif mode == "fall" or (mode == "land" and self._glaring):
+            led = LED_RED
+        elif mode == "land":
+            led = LED_AMBER
+        elif self.mode in ("stare", "run"):
             led = LED_RED
         elif self.scanning:
             led = LED_RED if int(now * 3) % 2 == 0 else CAM_SHADE
@@ -558,9 +911,14 @@ class Mascot:
             ct, st = math.cos(th), math.sin(th)
             tip = (fx + 9.0, fy + 2.2)
             jx, jy = tip[0] - TOE * ct, tip[1] + TOE * st      # toe-base joint
-            if fy <= 0.01:
+            if fy <= 0.01 and dg < 0.3 and not rot:
                 feet.append(fx + 3)
             hx, hy = px + (0 if near else 2.2), py + (0 if near else 0.8)
+            if dg > 0.001:                                     # hanging free
+                djx, djy, dth = self._dangle_foot(near, hx, hy, now)
+                jx, jy, th = _lerp(jx, djx, dg), _lerp(jy, djy, dg), _lerp(th, dth, dg)
+                ct, st = math.cos(th), math.sin(th)
+                tip = (jx + TOE * ct, jy - TOE * st)
             ax_, ay_ = _leg_joint(hx, hy, jx, jy, THIGH, SHIN)
             # drumstick: thick and muscular up top, narrow at the ankle
             ux, uy = (ax_ - hx) / THIGH, (ay_ - hy) / THIGH
@@ -593,9 +951,12 @@ class Mascot:
 
         # head: stays level while the body bobs under it (birds do this)
         ax = self.hx + amp * 0.9 * math.sin(4 * math.pi * ph + 0.6)
-        ay = self.hy + 0.22 * bob
+        ay = self.hy + 0.22 * bob + self.lift
 
         tail_ang = self.tail + shake * 7
+        if mode == "held":      # nervous flicking, and dragged along behind
+            tail_ang += self.puff * 10 * math.sin(now * 8.5) * (0.4 + 0.6 * self.kick_amp)
+            tail_ang += 1.4 * d * self.lag
         tbx, tby = TAIL_BASE
 
         def tail():
@@ -610,7 +971,7 @@ class Mascot:
 
         # neck: a tapering S-curve from the ruff up to the camera mount
         nb = B([NECK_BASE])[0]
-        low = _smooth((78 - ay) / 45)           # head down near the ground
+        low = _smooth((78 - ay + self.lift) / 45)    # head down near the ground
         c1 = (nb[0] + 14 - 2 * low, nb[1] + 7 - 5 * low)
         c2 = (ax - 14 + 6 * low, ay - 13 + 20 * low)
         mid, left, right = [], [], []
@@ -632,20 +993,27 @@ class Mascot:
         line([(x * 0.7 + mx * 0.3, y * 0.7 + my * 0.3)
               for (x, y), (mx, my) in list(zip(right, mid))[1:8]], SKIN_HI, 1.1)
 
-        puff = 1 + 0.10 * ruf
+        puff = 1 + 0.10 * ruf + 0.07 * self.puff
         for row, tone in zip(BODY_ROWS, FEATHERS):
             poly(B(row, puff), tone)
         for rim in BODY_RIMS:
             line(B(rim, puff), RIM, 0.9)
         for blob, tone in zip(RUFF, (PLUME_SHADE, PLUME)):
-            poly(B(blob, 1 + 0.14 * ruf, NECK_BASE), tone, outline=PLUME_EDGE)
+            poly(B(blob, 1 + 0.14 * ruf + 0.12 * self.puff, NECK_BASE), tone, outline=PLUME_EDGE)
 
         leg(0.0, True)
         poly(B(THIGH_TUFT), FEATHERS[0])
 
         # wing: lifts and flutters when running, shivers on a ruffle
+        flap = 0.0
+        if mode == "held":      # little nervous flaps
+            flap = -self.puff * (9 + 9 * math.sin(now * 13)) * (0.5 + 0.5 * self.kick_amp)
+        elif mode == "fall":    # wings thrown out
+            flap = -dg * (48 + 16 * math.sin(now * 21))
+        elif mode == "land":
+            flap = -30 * (1 - _smooth((now - self.land_t0) / 0.45))
         wa = math.radians(amp * 2.2 * math.sin(4 * math.pi * ph + 1.0) - 0.25 * self.tail
-                          + rb * (13 + 5 * math.sin(4 * math.pi * ph)) + ruf * 9 + shake * 5)
+                          + rb * (13 + 5 * math.sin(4 * math.pi * ph)) + ruf * 9 + shake * 5 + flap)
         cw, sw = math.cos(wa), math.sin(wa)
         wx, wy = WING_ROOT
 
@@ -668,6 +1036,24 @@ class Mascot:
                     ground + 3 * k, fill=SHADOW, outline="", stipple="gray50"))
             except tk.TclError:
                 pass
+
+        # dust kicked up by a landing
+        de = (now - self.dust_t0) / 0.7
+        if 0 <= de < 1:
+            g = 1 - (1 - de) ** 2.5
+            fade = 1 - _smooth((de - 0.5) / 0.5)
+            s = self.dust_s
+            for i, (sd, sp, sz, yy) in enumerate(((-1, 27, 5.5, 2.0), (1, 29, 6.0, 2.5),
+                                                  (-1, 14, 4.6, 5.5), (1, 15, 5.0, 6.0),
+                                                  (-1, 38, 3.6, 1.5), (1, 40, 3.8, 1.5))):
+                r = sz * (0.55 + 0.75 * g) * fade * (0.6 + 0.4 * s)
+                if r < 0.6:
+                    continue
+                pts = _circle(HIP[0] + 2 + sd * (6 + sp * g * (0.5 + 0.5 * s)), yy + 5 * g, r, 10)
+                try:
+                    poly(pts, DUST[i % 2], outline="", **({"stipple": "gray50"} if de > 0.55 else {}))
+                except tk.TclError:
+                    poly(pts, DUST[i % 2], outline="")
 
         # camera head
         blink = False
@@ -696,12 +1082,15 @@ class Mascot:
             text = self.alarm_text
         elif self.say_until > now and self.say_text:
             text = self.say_text
-        elif self.hover:
+        elif self.quip_until > now and self.quip_text:
+            text = self.quip_text
+        elif self.hover and mode not in DRAG_MODES:
             text = self.app.mascot_stats()
         elif self.mode == "stare":
             text = "CPU is working hard…"
         if text:
-            self._bubble(text, cx + d * (ax + 4) * k, ground - (max(ay, 92) + 31) * k)
+            bx, by = T([(ax + 4, max(ay, 92) + 31)])
+            self._bubble(text, bx, by)
 
     @staticmethod
     def _draw_camera_side(poly, line, ax, ay, pitch, sx, led, blink):
