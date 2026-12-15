@@ -16,6 +16,25 @@ and runs **virus/malware scans** with the Microsoft Defender engine already buil
 - Borderless, draggable, remembers its position; adjustable opacity; optional start with Windows
 - Uses roughly 25-40 MB RAM and well under 1% CPU
 
+## Custodia the ostrich
+
+![walking](docs/ostrich-walk.gif)
+
+A security-camera-headed ostrich patrols the bottom of your screen, just above the taskbar.
+
+![moods](docs/ostrich-moods.png)
+
+| What it's doing | Means |
+| --- | --- |
+| Strolling, stopping, panning its camera, sometimes looking at you | All quiet (green light blinks) |
+| Walking slowly with a blue beam on the ground, red light blinking | A scan is running |
+| Standing still, staring at you, "CPU is working hard…" | CPU has been above 85% for 5 seconds |
+| Sprinting with a speech bubble | An alert just fired, or a threat was found |
+
+Hover it for quick stats, click it to show or hide the widget, right-click for the menu.
+It hides itself while a game, video or presentation is full screen. Turn it off or change
+its size with *Show ostrich* and *Ostrich size* in the menu.
+
 ## Why Defender, not a custom antivirus?
 
 Detecting malware reliably needs a signature database updated many times a day and a

@@ -14,6 +14,7 @@ import psutil
 
 from custodia import __version__, config, notify, scanner, security, startup
 from custodia.gpu import GpuMonitor
+from custodia.mascot import Mascot
 from custodia.processes import ProcessSampler, end_app
 
 BG = "#15171c"
@@ -319,6 +320,9 @@ class CustodiaWidget:
         self._ticks = 0
         self._net_prev = None
         self._scan_detail = ""
+        self._cpu_hot = 0.0
+        self._stats = {}
+        self.mascot = None
 
         self.gpu = GpuMonitor()
         self.scanner = scanner.DefenderScanner()
@@ -423,6 +427,8 @@ class CustodiaWidget:
         self._place()
         self._refresh_security_idle()
         self.security = security.SecurityMonitor(lambda st: self.ui(lambda: self._apply_security(st)))
+        if self.cfg.get("mascot", True):
+            self._start_mascot()
         self._tick()
         self._poll()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
@@ -501,6 +507,16 @@ class CustodiaWidget:
         m.add_command(label="Top apps by CPU", command=lambda: self._toggle_popup("cpu"))
         m.add_command(label="Top apps by memory", command=lambda: self._toggle_popup("mem"))
         m.add_separator()
+        self.mascot_var = tk.BooleanVar(value=bool(self.cfg.get("mascot", True)))
+        m.add_checkbutton(label="Show ostrich", variable=self.mascot_var,
+                          command=self._toggle_mascot)
+        sz = tk.Menu(m, tearoff=0)
+        self.mascot_size_var = tk.DoubleVar(value=float(self.cfg.get("mascot_size", 1.0)))
+        for label, v in (("Small", 0.75), ("Medium", 1.0), ("Large", 1.35)):
+            sz.add_radiobutton(label=label, value=v, variable=self.mascot_size_var,
+                               command=self._set_mascot_size)
+        m.add_cascade(label="Ostrich size", menu=sz)
+        m.add_command(label="Show/hide widget", command=self.toggle_widget)
         self.alerts_var = tk.BooleanVar(value=bool(self.cfg["alerts"]))
         m.add_checkbutton(label="Alerts", variable=self.alerts_var, command=self._toggle_alerts)
         self.topmost_var = tk.BooleanVar(value=bool(self.cfg["topmost"]))
@@ -526,6 +542,61 @@ class CustodiaWidget:
             self.menu.tk_popup(e.x_root, e.y_root)
         finally:
             self.menu.grab_release()
+
+    # ---------- ostrich ----------
+    def _start_mascot(self):
+        if self.mascot is None:
+            self.mascot = Mascot(self, float(self.cfg.get("mascot_size", 1.0)))
+
+    def _stop_mascot(self):
+        if self.mascot is not None:
+            self.mascot.close()
+            self.mascot = None
+
+    def _toggle_mascot(self):
+        self.cfg["mascot"] = bool(self.mascot_var.get())
+        config.save(self.cfg)
+        if self.cfg["mascot"]:
+            self._start_mascot()
+        else:
+            self._stop_mascot()
+            self._show_widget()  # never leave the user with nothing on screen
+
+    def _set_mascot_size(self):
+        self.cfg["mascot_size"] = float(self.mascot_size_var.get())
+        config.save(self.cfg)
+        if self.mascot is not None:
+            self._stop_mascot()
+            self._start_mascot()
+
+    def toggle_widget(self):
+        if self.root.state() == "withdrawn":
+            self._show_widget()
+        else:
+            if self.popup:
+                self.popup.close()
+            self.root.withdraw()
+
+    def _show_widget(self):
+        if self.root.state() == "withdrawn":
+            self.root.deiconify()
+            self.root.overrideredirect(True)
+            self.root.attributes("-topmost", bool(self.cfg["topmost"]))
+
+    def mascot_stats(self) -> str:
+        st = self._stats
+        if self.scanner.busy:
+            elapsed = int(time.time() - (self.scanner.started_at or time.time()))
+            return (f"{scanner.LABELS[self.scanner.current]} running\u2026 "
+                    f"{elapsed // 60:02d}:{elapsed % 60:02d}")
+        lines = [f"CPU {st.get('cpu', 0):.0f}%  \u00B7  RAM {st.get('ram', 0):.0f}%"]
+        if st.get("gpu") is not None:
+            lines.append(f"GPU {st['gpu']:.0f}%  \u00B7  \u2193 {_fmt_rate(st.get('down', 0))}")
+        else:
+            lines.append(f"\u2193 {_fmt_rate(st.get('down', 0))}")
+        problems = self.sec_status.problems if self.sec_status else []
+        lines.append(problems[0] if problems else "All quiet. Click me!")
+        return "\n".join(lines)
 
     def _toggle_alerts(self):
         self.cfg["alerts"] = bool(self.alerts_var.get())
@@ -577,6 +648,8 @@ class CustodiaWidget:
             return
         self._alert_last[key] = now
         notify.toast(title, body)
+        if self.mascot is not None:
+            self.mascot.alarm(title)
         self._show_banner(f"{title}\n{body}")
 
     def _show_banner(self, text):
@@ -726,6 +799,8 @@ class CustodiaWidget:
         self._refresh_security_idle(override=ev.text, ok=ev.ok)
         self.security.refresh_now()
         if ev.threats:
+            if self.mascot is not None:
+                self.mascot.alarm("Threat found!", 10)
             notify.toast("Threats found", ev.text)
             self._dialog(messagebox.showwarning, "Custodia - threats found",
                          f"{ev.text}\n\nMicrosoft Defender has handled the detected items "
@@ -767,11 +842,14 @@ class CustodiaWidget:
                              f"{self.cores}C / {self.threads}T · {self._proc_count} processes",
                              cpu)
         self._check_sustained("cpu", cpu, float(self.cfg.get("alert_cpu", 95)), interval_s)
+        self._cpu_hot = self._cpu_hot + interval_s if cpu >= 85 else 0.0
+        self._stats["cpu"] = cpu
 
         vm = psutil.virtual_memory()
         used = vm.total - vm.available
         self.rows["RAM"].set(f"{vm.percent:.0f}%", _level_color(vm.percent),
                              f"{_fmt_gb(used)} / {_fmt_gb(vm.total)} GB in use", vm.percent)
+        self._stats["ram"] = vm.percent
         self._check_sustained("ram", vm.percent, float(self.cfg.get("alert_ram", 90)), interval_s)
 
         self._tick_gpu()
@@ -779,6 +857,9 @@ class CustodiaWidget:
         if self._ticks % 30 == 1:
             self._tick_disk()
 
+        if self.mascot is not None:
+            self.mascot.scanning = self.scanner.busy
+            self.mascot.cpu_high = self._cpu_hot >= 5
         if not self.scanner.busy and self._ticks % 60 == 0:
             self._refresh_security_idle()  # keeps "x min ago" fresh
         self.root.after(int(interval_s * 1000), self._tick)
@@ -790,7 +871,9 @@ class CustodiaWidget:
             detail = name + " · starting…" if self.gpu.available else \
                 "No supported GPU counters"
             self.rows["GPU"].set("n/a", DIM, detail, 0)
+            self._stats["gpu"] = None
             return
+        self._stats["gpu"] = g.util
         mem = ""
         if g.mem_used is not None and g.mem_total:
             mem = f" · {_fmt_gb(g.mem_used)}/{_fmt_gb(g.mem_total)} GB"
@@ -816,6 +899,7 @@ class CustodiaWidget:
         down = max(io.bytes_recv - r0, 0) / dt_s
         up = max(io.bytes_sent - s0, 0) / dt_s
         self._net_prev = (now, io.bytes_recv, io.bytes_sent)
+        self._stats["down"] = down
         self.rows["NET"].set(f"↓ {_fmt_rate(down)}", TEXT, f"↑ {_fmt_rate(up)} upload",
                              down)
 
@@ -857,6 +941,7 @@ class CustodiaWidget:
             pass
         if self.popup:
             self.popup.close()
+        self._stop_mascot()
         self.gpu.close()
         self.root.destroy()
 
