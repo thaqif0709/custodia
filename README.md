@@ -74,11 +74,11 @@ Double-click `build.bat`. It produces `dist\Custodia.exe`, which runs on PCs wit
 
 ## Pick a character
 
-*Character* in the menu switches between the ostrich and the **knight kitten**: an orange
-tabby who walks upright in armour with a sword and a pink bow. She salutes, polishes her
-blade, practises swings, leans on her sword, fixes her bow and naps when things are quiet.
-She marches on patrol during scans, charges at threats, and lands on her feet when you drop her.
-Size, always-on-top and the grab-and-drop work the same for every character.
+*Character* in the menu switches between the ostrich and the **knight kitten**: a fluffy
+chibi kitten in silver armour and a cream cape, with a pink bow and an oversized sword. She
+salutes, polishes her blade, practises swings, leans on her sword, fixes her bow and naps when
+things are quiet. She marches on patrol during scans, charges at threats, and lands on her feet
+when you drop her. Size, always-on-top and the grab-and-drop work the same for every character.
 
 ![knight kitten](docs/knight-kitten.png)
 

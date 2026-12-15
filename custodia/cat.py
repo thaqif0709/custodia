@@ -1,17 +1,20 @@
 """Sir Whiskers the knight kitten: a tiny armoured kitten that patrols the bottom of the screen.
 
 A second Custodia character with the same job (and the same public API) as the ostrich in
-mascot.py. It walks upright on two armoured boots, wears a breastplate, pauldrons, gauntlets
-and a short cape, carries a small sword and has a pink bow by one ear. It lives in its own
-borderless window whose background colour is transparent on Windows, and everything is drawn
-with Tk canvas shapes (no image files) at about 20 frames per second.
+mascot.py. It is a chibi, fluffy fawn kitten with big dark glossy eyes and a serious little
+pout, standing upright in engraved steel plate: rounded pauldrons, gauntlets, a chainmail
+skirt with plate tassets, leather belts, armoured boots and an off-white cape. It has a pink
+satin bow by one ear and an oversized longsword that it holds upright in both paws. It lives
+in its own borderless window whose background colour is transparent on Windows, and
+everything is drawn with Tk canvas shapes (no image files) at about 20 frames per second.
 
 Moods:
   wander  - strolls to a random spot, stops and does knightly things: salutes, polishes the
-            blade, practises a few swings, plants the sword and leans on it, fixes its bow,
-            yawns, sits down with the sword across its lap (and naps if nothing happens)
-  patrol  - a scan is running: marches with the softly glowing sword held up
-  stare   - CPU is very busy: stops, sword at the ready, and stares at you
+            blade, practises a few swings, rests the sword point on the ground and leans on
+            it, fixes its bow, yawns, sits down with the sword across its lap (and naps if
+            nothing happens)
+  patrol  - a scan is running: marches with the softly glowing sword held out
+  stare   - CPU is very busy: stands guard, sword upright, and stares at you
   run     - an alert fired: charges across the screen, sword raised, with a speech bubble
 Click it to show/hide the widget; hover it for a quick stats bubble (it looks at the cursor);
 right-click for the menu. Grab it and drag to pick it up by the back of its armour: it dangles
@@ -26,39 +29,41 @@ import time
 import tkinter as tk
 
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, DUST, FONT, FPS_MS, GRAVITY, KEY,
-                             SHADOW, TEXT, _circle, _ellipse, _lerp, _rotate, _smooth, _taper,
+                             SHADOW, TEXT, _circle, _ellipse, _lerp, _rect, _rotate, _smooth, _taper,
                              fullscreen_app_running, work_area)
 
-OUT = "#3f2a1c"            # warm dark outline
-COAT = "#f6a550"           # orange tabby
-COAT_HI = "#ffc680"
-COAT_DARK = "#d8782a"      # stripes
-COAT_FAR = "#d98a3d"
-CREAM = "#fff3e0"
-CREAM_SH = "#f1d9bb"
-PINK = "#ff8fb0"           # nose, ears
-PINK_DARK = "#e0668c"
-BOW = "#ff6fa8"
-BOW_HI = "#ffc4dc"
-BOW_SH = "#d9487f"
-BLUSH = "#ff9c80"
-EYE = "#2a1a12"
-IRIS = "#8ccf4d"
-IRIS_HI = "#c5ee7c"
+OUT = "#3a2c22"            # warm dark outline
+FUR = "#dbbd94"            # fluffy fawn coat
+FUR_HI = "#f0e0c6"         # greyish-cream highlights
+FUR_SH = "#c3a179"         # the one shadow tone
+FUR_DARK = "#a5835c"       # tabby marks
+FUR_FAR = "#c3a47d"
+CREAM = "#f8efe0"          # muzzle, chin, chest ruff, tail tip
+EAR_PINK = "#f3b4b6"
+NOSE = "#e8968f"
+NOSE_DK = "#c06f6b"
+BOW = "#f7b0c6"            # soft satin pink
+BOW_HI = "#fde2eb"
+BOW_SH = "#de86a4"
+BLUSH = "#f2a29b"
+EYE = "#14151d"            # big glossy dark eyes
+EYE_GLOSS = "#3b4470"
 WHITE = "#ffffff"
 MOUTH = "#7a2f3a"
-TONGUE = "#ff8ea3"
-STEEL = "#d3dae4"
-STEEL_HI = "#ffffff"
-STEEL_SH = "#9aa6b6"
-STEEL_FAR = "#aab3c1"
-STEEL_DK = "#6d7888"
-GOLD = "#edb93c"
-GOLD_SH = "#b9831c"
-CAPE = "#4f7fd6"
-CAPE_SH = "#3a60ad"
-CAPE_HI = "#86aaf0"
-LEATHER = "#7a4a2a"
+TONGUE = "#f58f9f"
+STEEL = "#c9cfd8"
+STEEL_HI = "#f5f7fa"
+STEEL_SH = "#929cab"
+STEEL_FAR = "#a4adba"
+STEEL_DK = "#687281"       # engraving and plate edges
+MAIL = "#77808e"
+MAIL_HI = "#b3bbc7"
+GOLD = "#dcab3c"
+GOLD_SH = "#a87a1c"
+CAPE = "#f4eede"           # off-white cloth
+CAPE_SH = "#d9cfb8"
+LEATHER = "#7b4b2c"
+LEATHER_HI = "#a06d46"
 BLADE = "#eef2f7"
 BLADE_SH = "#aab4c2"
 GLOW = "#59d2ff"
@@ -71,45 +76,56 @@ HELD_QUIPS = ("Unhand me, villain!", "I am a knight!", "Mrrp!", "Put me down!", 
               "This is undignified!", "Not the cape!", "I shall tell the king!")
 SHAKE_QUIPS = ("My armour is rattling!", "Dizzy…", "Mrrrow!")
 FALL_QUIPS = ("Mraaow!", "For honour!", "Eep!")
-LAND_QUIPS = ("Hmph.", "Rude.", "I meant to do that.", "A knight always lands on his feet.",
+LAND_QUIPS = ("Hmph.", "Rude.", "I meant to do that.", "A knight always lands on their feet.",
               "No treats for you.")
 
 # ---- skeleton (model units: x forward, y up from the ground) ----
-HIP_Y = 20.0              # standing hip height; the body pivots at the hip
-THIGH, SHIN = 10.0, 10.5
+HIP_Y = 17.0              # standing hip height; the body pivots at the hip
+THIGH, SHIN = 8.5, 9.0    # short stubby legs
 TOE = 7.0                 # ankle to boot tip
-WALK_STRIDE, RUN_STRIDE = 25.0, 52.0
+WALK_STRIDE, RUN_STRIDE = 23.0, 48.0
 WALK_DUTY, RUN_DUTY = 0.62, 0.36
 UPPER, FORE = 7.5, 7.5    # arm bones
 REACH = UPPER + FORE - 0.3
-SH_NEAR, SH_FAR = (-1.0, 18.0), (3.5, 18.5)     # shoulders, body-local (hip at 0,0)
-NECK = (1.0, 22.0)
-SCRUFF = (-6.0, 21.5)     # back of the armour collar: where it is held
-CAPE_ROOT = (-6.0, 20.5)
-TAIL_ROOT = (-6.5, 1.0)
-HEAD_RX, HEAD_RY = 19.0, 16.0
+SH_NEAR, SH_FAR = (-1.5, 17.5), (4.0, 18.0)     # shoulders, body-local (hip at 0,0)
+NECK = (1.0, 21.0)
+SCRUFF = (-7.0, 20.5)     # back of the armour collar: where it is held
+CAPE_ROOT = (-6.5, 20.0)
+TAIL_ROOT = (-7.0, 1.0)
+HEAD_RX, HEAD_RY = 21.0, 17.5
 LIFT_HELD = 15.0
-BLADE_LEN = 27.0
+BLADE_LEN = 44.0          # an oversized longsword: the blade is taller than its head
 SIT_Y = 6.8
+GRIP = (13.8, -4.5, 74.0)  # the usual pose: sword upright in front, both paws on the grip
 
 # ---- static armour geometry, body-local ----
-PELVIS = _ellipse(0, 1.5, 8.5, 6.2, 0, 14)
-FAULD = [(-9.6, -2.8), (-8.6, 5.6), (9.2, 5.6), (10.6, -2.8), (5.5, -3.6), (0, -3.2), (-5, -3.6)]
-TABARD = [(1.5, 5.0), (8.4, 5.0), (8.8, -6.0), (5.2, -8.6), (1.6, -6.0)]
-CUIRASS = [(-8.6, 4.2), (-10.2, 11.5), (-8.6, 19.5), (-3.0, 23.2), (4.5, 23.2), (9.6, 19.5),
-           (12.0, 12.5), (10.4, 4.6), (1.0, 3.2)]
-CUIRASS_SH = [(-8.0, 5.5), (-9.0, 12), (-7.4, 18.6), (-4.4, 18.4), (-5.4, 12), (-4.8, 5.4)]
-EMBLEM = (_ellipse(4.6, 11.2, 2.1, 1.7, 0, 10), _circle(2.5, 13.5, 0.95, 7),
-          _circle(4.6, 14.6, 0.95, 7), _circle(6.7, 13.5, 0.95, 7))
+PELVIS = _ellipse(0, 1.5, 9.5, 6.4, 0, 14)
+MAIL_SKIRT = [(-10.6, -4.2), (-9.6, 5.2), (10.2, 5.2), (12.2, -4.2), (9.2, -5.6), (6.2, -4.4),
+              (3.2, -5.6), (0.2, -4.4), (-2.8, -5.6), (-5.8, -4.4), (-8.6, -5.6)]
+MAIL_ROWS = tuple([(-9.6 - 0.1 * r + 1.45 * i, y + (0.75 if i % 2 else -0.75)) for i in range(15)]
+                  for r, y in enumerate((2.6, -0.2, -3.0)))
+TASSETS = ([(2.4, 5.4), (10.4, 5.4), (11.0, -0.4), (6.7, -3.4), (2.5, -0.4)],
+           [(-9.2, 5.4), (-1.0, 5.4), (-0.6, -0.8), (-5.0, -3.8), (-9.6, -0.8)])
+BELT = [(-10.2, 7.2), (1.0, 6.2), (11.6, 7.6), (11.6, 4.8), (1.0, 3.4), (-10.2, 4.4)]
+BUCKLE = [(4.6, 7.2), (8.0, 7.5), (8.0, 4.0), (4.6, 3.7)]
+CUIRASS = [(-9.6, 5.0), (-11.4, 12.0), (-9.6, 19.0), (-3.5, 22.4), (5.0, 22.4), (10.8, 19.0),
+           (13.2, 12.5), (11.6, 5.4), (1.0, 4.0)]
+CUIRASS_SH = [(-9.0, 6.4), (-10.0, 12), (-8.4, 18.2), (-5.0, 18.0), (-6.2, 12), (-5.6, 6.2)]
+FILIGREE = ([(4.2, 19.0), (6.6, 13.0), (5.6, 7.4)],
+            [(8.6, 16.4), (10.4, 14.4), (9.2, 12.4), (7.8, 13.6), (8.8, 14.8)],
+            [(-1.6, 15.0), (0.2, 13.2), (-1.0, 11.4), (-2.4, 12.6), (-1.4, 13.6)])
+COWL = [(-11.0, 16.4), (-9.6, 21.6), (-3.5, 24.0), (2.5, 23.0), (-2.0, 20.4), (-7.0, 18.0)]
+RUFF = [(-1.0, 22.0), (0.2, 17.0), (2.4, 18.2), (4.0, 13.6), (6.4, 16.4), (8.6, 11.6),
+        (10.4, 15.8), (12.8, 13.6), (13.4, 17.6), (15.6, 17.2), (14.6, 22.0)]
 
 # everything the pose is made of; each value is eased towards its goal every frame
 POSE = dict(
     by=HIP_Y, lean=0.0, sit=0.0, march=0.0, wide=0.0,
-    hox=1.5, hoy=15.0, roll=0.0, lx=0.45, ly=0.0, gx=0.0, gy=0.0,
-    ear=0.0, lid=0.0, slant=0.0, happy=0.0, pup=1.0, mouth=0.0, tongue=0.0,
-    sgx=7.0, sgy=-8.0, sang=28.0,            # sword grip (from the near shoulder) and angle
-    fhx=1.0, fhy=-12.5, fbl=0.0, fbd=12.0, fbow=0.0,   # free hand
-    tlift=42.0, tcurl=75.0, tswish=9.0, tfreq=1.7, tpuff=0.0,
+    hox=0.5, hoy=16.5, roll=0.0, lx=0.25, ly=0.0, gx=0.0, gy=0.0,
+    ear=0.0, lid=0.1, slant=0.2, happy=0.0, pup=1.0, mouth=0.0, tongue=0.0,
+    sgx=GRIP[0], sgy=GRIP[1], sang=GRIP[2],  # sword grip (from the near shoulder) and angle
+    fhx=1.0, fhy=-12.0, fbl=1.0, fbd=-1.6, fbow=0.0,   # other paw: on the sword by default
+    tlift=4.0, tcurl=88.0, tswish=9.0, tfreq=1.7, tpuff=0.0,
     cape=0.0, bowwig=0.0, glow=0.0, fluff=0.0,
 )
 FAST = dict(lid=20.0, mouth=13.0, sgx=13.0, sgy=13.0, sang=13.0, fbd=20.0, ear=13.0, lx=10.0,
@@ -148,14 +164,18 @@ def _star(cx, cy, r, rot=0.0):
 
 
 def _head_shape():
-    """Big round kitten head with a fluffy cheek tuft on each side."""
+    """Big round long-haired kitten head: pointed cheek tufts and a little tuft on top."""
     pts = []
-    for i in range(30):
-        a = 2 * math.pi * i / 30
-        f = 1.0
-        for a0 in (math.radians(203), math.radians(337)):
-            dd = (a - a0) / 0.2
-            f += 0.13 * math.exp(-dd * dd)
+    n = 72
+    for i in range(n):
+        deg = 360.0 * i / n
+        a = math.radians(deg)
+        f = 1.0 + 0.012 * abs(math.sin(7 * a))
+        for c0, half, teeth, depth in ((204, 27, 3, 0.17), (336, 27, 3, 0.17), (92, 15, 2, 0.07)):
+            t = (deg - c0) / half
+            if abs(t) < 1:
+                saw = abs(((t + 1) / 2 * teeth) % 1.0 - 0.5) * 2
+                f += depth * (0.4 + 0.6 * (1 - saw)) * (1 - t * t)
         y = HEAD_RY * f * math.sin(a)
         if y > 0:
             y *= 0.95
@@ -164,6 +184,10 @@ def _head_shape():
 
 
 HEAD_SHAPE = _head_shape()
+HEAD_SHADE = ([(HEAD_RX * 0.965 * math.cos(math.radians(d)), HEAD_RY * 0.955 * math.sin(math.radians(d)))
+               for d in range(196, 345, 12)]
+              + [(HEAD_RX * 0.9 * math.cos(math.radians(d)), HEAD_RY * 0.72 * math.sin(math.radians(d)))
+                 for d in range(340, 199, -14)])
 
 
 class Cat:
@@ -706,20 +730,18 @@ class Cat:
         s = math.sin(now * 0.8)
         look = 0.42 + 0.3 * math.copysign(_smooth(abs(s) * 1.5), s)
 
-        def plant(w, x):
-            """Sword stood on its tip in front, hand on the grip."""
-            g["sgx"] = _lerp(g["sgx"], hipx + x - shx, w)
-            g["sgy"] = _lerp(g["sgy"], BLADE_LEN + 3.4 - shy, w)
-            g["sang"] = _lerp(g["sang"], -90.0, w)
+        G0, G1, G2 = GRIP
+
+        def sword(w, x, y, ang):
+            """Blend the sword hand from the usual upright hold towards another pose."""
+            g["sgx"], g["sgy"], g["sang"] = _lerp(G0, x, w), _lerp(G1, y, w), _lerp(G2, ang, w)
 
         def lap(w):
             """Sitting on the ground, sword across the lap."""
             g["by"] = _lerp(g["by"], SIT_Y, w)
             g["sit"] = w
-            g["sgx"] = _lerp(g["sgx"], hipx + 5.5 - shx, w)
-            g["sgy"] = _lerp(g["sgy"], hipy + 6.3 - shy, w)
-            g["sang"] = _lerp(g["sang"], 4.0, w)
-            g["fbl"], g["fbd"] = w, 7.0
+            sword(w, hipx + 5.5 - shx, hipy + 6.6 - shy, 3.0)
+            g["fbd"] = _lerp(-1.6, 7.0, w)
             g["lean"] = -4 * w
             g["tlift"], g["tcurl"] = _lerp(g["tlift"], 4.0, w), _lerp(g["tcurl"], 80.0, w)
 
@@ -727,87 +749,82 @@ class Cat:
             it = now - self.stand_t0
             idle = self.idle
             g["lx"] = look
+            g["sang"] = G2 + 2 * math.sin(now * 1.1)
             if idle == "salute":
+                # sword up high, then swept down and a little bow of the head
                 w1 = _smooth((it - 0.3) / 0.45) * _smooth((3.2 - it) / 0.4)
                 w2 = _smooth((it - 1.8) / 0.3) * _smooth((3.0 - it) / 0.4)
-                g["sgx"], g["sgy"] = _lerp(7, 13.5, w1) - 3 * w2, _lerp(-8, 3.5, w1) - 12 * w2
-                g["sang"] = _lerp(28, 72, w1) - 108 * w2
-                g["ly"], g["lx"] = 0.5 * w1 - 0.9 * w2, 0.5
+                g["sgx"], g["sgy"] = G0 - 3.5 * w2, _lerp(G1, 3.0, w1) - 6 * w2
+                g["sang"] = _lerp(G2, 77, w1) - 104 * w2
+                g["fbl"] = 1 - w2
+                g["ly"], g["lx"] = 0.5 * w1 - 0.9 * w2, 0.05
                 g["lean"] = -3 * w1 + 9 * w2
                 g["lid"] = g["happy"] = 1.0 if w2 > 0.5 else 0.0
-                g["tlift"] = 42 + 30 * w1
-                g["fhx"], g["fhy"] = 1 - 3 * w1, -12.5 + 2 * w1
+                g["tlift"] = 16 + 40 * w1
+                g["fhx"], g["fhy"] = -2, -10.5
             elif idle == "polish":
                 w = _env(it, 0.3, 5.9)
-                g["sgx"], g["sgy"] = _lerp(7, 4.5, w), _lerp(-8, -6.5, w)
-                g["sang"] = _lerp(28, 9, w)
-                g["fbl"] = w
-                g["fbd"] = 14 + 7.5 * math.sin(2 * math.pi * 1.25 * it)
                 done = _smooth((it - 4.9) / 0.3)
-                g["lx"], g["ly"] = _lerp(look, 0.62, w), -0.75 * w * (1 - done)
-                g["gy"] = -0.8 * w * (1 - done)
-                g["tongue"] = 0.7 * w * (1 - done)
-                g["lean"] = 4 * w
-                if done > 0:
-                    g["fbl"] = w * (1 - done)
-                    g["sang"] = _lerp(9, 50, done * w)
-                    g["sgx"], g["sgy"] = _lerp(4.5, 11, done * w), _lerp(-6.5, -3, done * w)
-                    g["lid"] = g["happy"] = 1.0 if 5.1 < it < 5.8 else 0.0
+                ww = w * (1 - done)
+                sword(ww, 4.0, -6.5, 8.0)
+                g["fbd"] = _lerp(-1.6, 9.0 + 4.0 * math.sin(2 * math.pi * 1.25 * it), ww)
+                g["lx"], g["ly"] = _lerp(look, 0.6, w), -0.75 * ww
+                g["gy"] = -0.8 * ww
+                g["tongue"] = 0.7 * ww
+                g["lean"] = 4 * ww
+                if 5.1 < it < 5.8:
+                    g["lid"] = g["happy"] = 1.0
             elif idle == "swings":
                 u = (it - 0.4) % 0.95
-                on = 0.4 <= it < 0.4 + 3 * 0.95
-                if on:
+                if 0.4 <= it < 0.4 + 3 * 0.95:
                     if u < 0.45:
                         w = _smooth(u / 0.4)
-                        g["sgx"], g["sgy"], g["sang"] = _lerp(7, 2, w), _lerp(-8, 5, w), _lerp(28, 128, w)
+                        sword(w, 2.0, 5.0, 128.0)
                         g["lean"] = -5 * w
                     else:
                         w = _smooth((u - 0.45) / 0.12)
                         back = _smooth((u - 0.8) / 0.15)
-                        g["sgx"] = _lerp(_lerp(2, 12.5, w), 7, back)
-                        g["sgy"] = _lerp(_lerp(5, -6, w), -8, back)
-                        g["sang"] = _lerp(_lerp(128, -28, w), 28, back)
+                        g["sgx"] = _lerp(_lerp(2, 12.5, w), G0, back)
+                        g["sgy"] = _lerp(_lerp(5, -6, w), G1, back)
+                        g["sang"] = _lerp(_lerp(128, -26, w), G2, back)
                         g["lean"] = 10 * w * (1 - back)
                         g["mouth"] = 0.35 * w * (1 - back)
-                    g["slant"], g["lid"], g["ear"] = 0.6, 0.12, 0.3
-                    g["lx"], g["wide"] = 0.6, 1.0
+                    g["slant"], g["lid"], g["ear"] = 0.7, 0.14, 0.3
+                    g["lx"], g["wide"] = 0.55, 1.0
                     g["tlift"], g["tpuff"] = 60, 0.25
-                    g["fhx"], g["fhy"] = -4, -10
             elif idle == "lean":
+                # point on the ground out in front, both paws on the hilt, leaning on it
                 w = _env(it, 0.3, self.until - self.stand_t0 - 0.2, 0.5, 0.5)
-                plant(w, 14.5)
-                g["lean"] = 9 * w
-                g["fbl"], g["fbd"] = w, -1.0
+                ang = -44.0
+                sword(w, hipx + 9.0 - shx, (BLADE_LEN + 3.6) * math.sin(math.radians(-ang)) + 0.8 - shy, ang)
+                g["lean"] = 8 * w
                 g["tswish"], g["tfreq"] = 16, 2.0
-                g["hoy"] = 15 - 1.0 * w
+                g["hoy"] = POSE["hoy"] - 1.0 * w
                 g["roll"] = 5 * w * math.sin(now * 0.7)
                 if self.peek:
                     self._watch(g, w)
             elif idle == "bow":
                 w = _env(it, 0.3, 3.2)
-                g["fbow"] = w
+                g["fbow"], g["fbl"] = w, 1 - w
                 g["bowwig"] = w * math.sin(2 * math.pi * 2.4 * it)
-                g["ly"], g["gy"], g["lx"] = 0.45 * w, 0.9 * w, 0.4
-                g["sang"], g["sgx"] = _lerp(28, -15, w), _lerp(7, 5, w)
+                g["ly"], g["gy"], g["lx"] = 0.45 * w, 0.9 * w, 0.3
+                sword(w, 12.0, -5.0, 66.0)
                 g["roll"] = -4 * w
-                g["mouth"] = 0.0
-                g["lid"] = 0.3 * w
             elif idle == "yawn":
                 w = _env(it, 0.4, 2.3, 0.5, 0.4)
-                g["mouth"], g["lid"], g["ear"] = w, 1.0 if w > 0.35 else 0.0, 0.55 * w
+                g["mouth"], g["lid"], g["ear"] = w, 1.0 if w > 0.35 else POSE["lid"], 0.55 * w
                 g["tongue"] = 0.6 * w
-                g["hoy"], g["ly"], g["roll"] = 15 + 1.5 * w, 0.5 * w, 3 * w
+                g["hoy"], g["ly"], g["roll"] = POSE["hoy"] + 1.5 * w, 0.5 * w, 3 * w
                 g["lean"] = -5 * w
-                g["fhx"], g["fhy"] = 1 + 6 * w, -12.5 + 14 * w       # paw politely to the mouth
-                g["tlift"] = 42 + 25 * w
+                g["tlift"] = 16 + 35 * w
             elif idle in ("sit", "nap"):
                 w = _smooth(it / 0.6) * _smooth((self.until - now) / 0.6)
                 lap(w)
                 if idle == "nap":
                     zz = _smooth((it - 1.5) / 1.2) * w
                     g["lid"] = 1.0 if zz > 0.3 else 0.4 * w
-                    g["hoy"] = 15 - 3.2 * zz + 0.7 * zz * math.sin(now * 1.3)
-                    g["ly"], g["lx"], g["roll"] = -0.7 * zz, 0.5, -7 * zz
+                    g["hoy"] = POSE["hoy"] - 3.2 * zz + 0.7 * zz * math.sin(now * 1.3)
+                    g["ly"], g["lx"], g["roll"] = -0.7 * zz, 0.4, -7 * zz
                     g["ear"] = 0.25 * zz
                     g["tswish"], g["tfreq"] = 3, 0.8
                     g["lean"] = -4 * w + 7 * zz
@@ -821,67 +838,65 @@ class Cat:
             else:
                 if self.peek and it > 0.6 and now < self.until - 0.4:
                     self._watch(g)
-                g["sang"] = 28 + 4 * math.sin(now * 1.1)
             if self.hover and idle != "polish":
                 self._watch(g)
-                g["lid"] = min(g["lid"], 0.0) if idle != "nap" else g["lid"]
+                if idle != "nap":
+                    g["lid"] = POSE["lid"]
                 g["happy"] = 0.0
         elif mode == "walk":
             g["lx"] = look
-            g["sang"] = 30 + 4 * math.sin(4 * math.pi * self.phase)
+            g["sang"] = G2 + 2.5 * math.sin(4 * math.pi * self.phase)
             g["lean"] = 2.0
             if self.hover:
                 self._watch(g)
         elif mode == "patrol":
-            # on patrol: marching, sword up and softly glowing, eyes sweeping
+            # on patrol: marching, sword held out and softly glowing, eyes sweeping
             g["march"], g["glow"] = 1.0, 1.0
-            g["sgx"], g["sgy"], g["sang"] = 13.0, -3.0, 58 + 3 * math.sin(now * 2.0)
-            g["lx"], g["gx"] = 0.45 + 0.3 * math.sin(now * 1.4), 0.9 * math.sin(now * 1.4)
-            g["slant"], g["lid"] = 0.25, 0.08
-            g["fhx"], g["fhy"] = -3, -11
+            sword(1.0, 13.8, 0.5, 71 + 3 * math.sin(now * 2.0))
+            g["lx"], g["gx"] = 0.3 + 0.3 * math.sin(now * 1.4), 0.9 * math.sin(now * 1.4)
+            g["slant"], g["lid"] = 0.35, 0.1
             g["tlift"], g["tcurl"] = 62, 55
             if self.hover:
                 self._watch(g)
         elif mode == "stare":
+            # on guard: sword upright in both paws, staring straight at you
             g["wide"] = 1.0
-            g["sgx"], g["sgy"], g["sang"] = 11.0, -4.5, 40 + 2 * math.sin(now * 3)
-            g["lx"], g["ly"] = 0.0, 0.0
+            sword(1.0, 13.6, -3.5, 78 + 1.5 * math.sin(now * 3))
             self._watch(g, 0.5)
-            g["lx"] *= 0.4
-            g["ear"], g["slant"], g["lid"], g["pup"] = 0.8, 0.7, 0.18, 0.6
+            g["lx"] *= 0.3
+            g["ear"], g["slant"], g["lid"] = 0.8, 0.8, 0.2
             g["roll"] = 3 * math.sin(now * 0.7)
             g["tswish"], g["tfreq"], g["tlift"], g["tpuff"] = 24, 4.2, 25, 0.3
-            g["fhx"], g["fhy"] = 5, -7
             g["lean"] = 3
         elif mode == "run":
             g["lean"] = 16.0
-            g["sgx"], g["sgy"], g["sang"] = 13.5, 0.5, 44 + 5 * math.sin(4 * math.pi * self.phase)
-            g["hox"], g["hoy"] = 0.5, 15.5
-            g["lx"], g["ear"], g["pup"] = 0.62, 0.7, 1.25
+            sword(1.0, 13.5, 0.5, 44 + 5 * math.sin(4 * math.pi * self.phase))
+            g["hoy"] = POSE["hoy"] + 0.5
+            g["lx"], g["ear"], g["pup"] = 0.55, 0.7, 1.25
             g["mouth"] = 0.55 + 0.2 * math.sin(now * 9)
-            g["slant"] = 0.35
+            g["slant"] = 0.5
             g["tlift"], g["tcurl"], g["tpuff"], g["tswish"] = 8, 25, 1.0, 5
-            g["cape"] = -62.0
-            g["fhx"], g["fhy"] = -7, -6
+            g["cape"] = -55.0
+            g["fbl"], g["fhx"], g["fhy"] = 0.0, -7, -6
             g["fluff"] = 0.6
         elif mode == "held":
             ht = now - self.drag_t0
             kick = self.kick_amp * math.sin(2 * math.pi * self.kick_ph)
             g["lean"] = 20 + 4 * kick
-            g["hox"], g["hoy"] = 2.5 + self.dir * self.lag * 0.3, 13.0
+            g["hox"], g["hoy"] = 2.0 + self.dir * self.lag * 0.3, POSE["hoy"] - 2.0
             # the sword waves about, the free paw flails
-            g["sang"] = 55 + 42 * math.sin(now * 5.2) * (0.35 + 0.65 * self.kick_amp)
-            g["sgx"], g["sgy"] = 11 + 2 * math.sin(now * 5.2 + 1), -1 + 4 * math.sin(now * 3.1)
+            g["sang"] = 58 + 38 * math.sin(now * 5.2) * (0.35 + 0.65 * self.kick_amp)
+            g["sgx"], g["sgy"] = 12 + 2 * math.sin(now * 5.2 + 1), -1 + 4 * math.sin(now * 3.1)
+            g["fbl"] = 0.0
             g["fhx"] = 8 + 4 * math.sin(now * 6.3)
             g["fhy"] = -5 + 5 * math.sin(now * 4.4 + 1) * (0.4 + 0.6 * self.kick_amp)
-            g["ear"], g["pup"] = 0.75, 1.2
-            front = 3.4 < ht % 5.6 < 4.6
-            if front:
+            g["ear"], g["pup"], g["lid"], g["slant"] = 0.75, 1.25, 0.0, 0.0
+            if 3.4 < ht % 5.6 < 4.6:
                 self._watch(g)
-                g["slant"], g["lid"] = 0.6, 0.15
+                g["slant"], g["lid"] = 0.8, 0.15
             else:
                 sw = math.sin(ht * 1.15 - 0.4)
-                g["lx"] = 0.35 + 0.35 * math.copysign(_smooth(abs(sw) * 1.6), sw)
+                g["lx"] = 0.3 + 0.35 * math.copysign(_smooth(abs(sw) * 1.6), sw)
                 g["ly"] = -0.5
                 g["gy"] = -0.8
             g["mouth"] = 0.5 if self.quip_until > now else 0.12
@@ -892,10 +907,10 @@ class Cat:
             g["fluff"] = 1.0
         elif mode == "fall":
             g["lean"] = 6.0
-            g["sgx"], g["sgy"], g["sang"] = 9.0, 9.0, 75.0
-            g["fhx"], g["fhy"] = -9.0, 8.0
-            g["ear"], g["pup"], g["mouth"] = 0.9, 1.3, 0.7
-            g["lx"], g["ly"], g["gy"] = 0.55, -0.6, -1.0
+            sword(1.0, 9.0, 9.0, 75.0)
+            g["fbl"], g["fhx"], g["fhy"] = 0.0, -9.0, 8.0
+            g["ear"], g["pup"], g["mouth"], g["lid"], g["slant"] = 0.9, 1.4, 0.7, 0.0, 0.0
+            g["lx"], g["ly"], g["gy"] = 0.5, -0.6, -1.0
             g["tlift"], g["tcurl"], g["tpuff"] = 70, 20, 1.0
             g["cape"] = 95.0
             g["fluff"] = 1.0
@@ -905,10 +920,10 @@ class Cat:
             if t < 0.55:
                 g["lean"] = 12 * (1 - _smooth(t / 0.5))
                 g["wide"] = 1.0
-                g["sgx"], g["sgy"], g["sang"] = 12.0, -6.0, -8.0
-                g["fhx"], g["fhy"] = -9.0, -6.0
-                g["ear"], g["pup"] = 0.8, 1.2
-                g["hoy"] = 15 - 2.5 * self.land_s * (1 - _smooth(t / 0.4))
+                sword(1.0, 12.0, -6.0, -8.0)
+                g["fbl"], g["fhx"], g["fhy"] = 0.0, -9.0, -6.0
+                g["ear"], g["pup"], g["lid"], g["slant"] = 0.8, 1.3, 0.0, 0.0
+                g["hoy"] = POSE["hoy"] - 2.5 * self.land_s * (1 - _smooth(t / 0.4))
                 g["tlift"], g["tpuff"] = 75, 1.0
                 g["cape"] = 40 * (1 - _smooth(t / 0.5))
                 g["fluff"] = 1.0
@@ -921,33 +936,31 @@ class Cat:
             elif t < 2.75:
                 # fix the bow, eyes shut, very dignified
                 w = _env(t, 1.2, 2.75, 0.3, 0.3)
-                g["fbow"] = w
+                g["fbow"], g["fbl"] = w, 1 - w
                 g["bowwig"] = w * math.sin(2 * math.pi * 2.6 * t)
-                g["lid"] = 1.0 if w > 0.3 else 0.0
+                g["lid"] = 1.0 if w > 0.3 else POSE["lid"]
                 g["ly"], g["roll"] = 0.3 * w, -4 * w
-                g["sang"], g["sgx"] = _lerp(28, -18, w), 5.0
+                sword(w, 12.0, -5.0, 66.0)
                 g["tswish"], g["tfreq"] = 18, 3.0
             elif t < 3.3:
                 # harrumph
                 w = _env(t, 2.75, 3.3, 0.15, 0.2)
                 g["lean"] = -7 * w
-                g["hoy"] = 15 + 1.5 * w
-                g["lid"], g["ly"], g["lx"] = 1.0, 0.5 * w, 0.55
+                g["hoy"] = POSE["hoy"] + 1.5 * w
+                g["lid"], g["ly"], g["lx"] = 1.0, 0.5 * w, 0.45
                 g["ear"] = 0.3
-                g["sang"] = 15
             else:
-                # glare at whoever did that
+                # glare at whoever did that, sword upright in both paws
                 self._watch(g)
-                g["slant"], g["lid"], g["ear"], g["pup"] = 0.8, 0.2, 0.6, 0.7
-                g["sgx"], g["sgy"], g["sang"] = 12.0, -4.0, 22.0
+                g["slant"], g["lid"], g["ear"] = 0.9, 0.22, 0.6
+                sword(1.0, 13.6, -3.5, 78.0)
                 g["wide"] = 0.6
-                g["fhx"], g["fhy"] = -5, -8                         # paw on hip
                 g["tswish"], g["tfreq"], g["tlift"] = 24, 4.0, 25
                 g["lean"] = 4
 
         # blinks and ear flicks happen whatever else is going on
         if now >= self._blink_at:
-            g["lid"] = 1.0
+            g["lid"], g["happy"] = 1.0, 0.0
             if now >= self._blink_at + self._blink_len:
                 slow = random.random() < 0.2 and mode == "stand"
                 self._blink_len = 0.55 if slow else 0.13
@@ -1039,14 +1052,14 @@ class Cat:
         if self.mode == "fall":
             f = now * 14 + (0.0 if near else 2.3)
             if self.spin_len > 0:      # tucked up for the twist
-                return hx + (5 if near else -3) + 2 * math.sin(f), hy - 12 + 2 * math.cos(f), 0.6
+                return hx + (5 if near else -3) + 2 * math.sin(f), hy - 10 + 2 * math.cos(f), 0.6
             if near:
-                return hx + 8 + 3 * math.sin(f), hy - 15 + 3 * math.cos(f), math.radians(15 + 25 * math.sin(f))
-            return hx - 7 + 3 * math.sin(f), hy - 14 + 3 * math.cos(f), math.radians(50 + 25 * math.sin(f))
+                return hx + 8 + 3 * math.sin(f), hy - 13 + 3 * math.cos(f), math.radians(15 + 25 * math.sin(f))
+            return hx - 7 + 3 * math.sin(f), hy - 12 + 3 * math.cos(f), math.radians(50 + 25 * math.sin(f))
         f = 2 * math.pi * self.kick_ph + (0.0 if near else math.pi)
         a = self.kick_amp
         jx = hx + (1.5 if near else -0.5) + a * 6.5 * math.sin(f) + self.dir * self.lag
-        jy = hy - 17.5 + a * 5.5 * max(0.0, math.cos(f)) ** 1.5
+        jy = hy - 15.0 + a * 5.0 * max(0.0, math.cos(f)) ** 1.5
         return jx, jy, math.radians(62 + 22 * a * math.sin(f + 1.0))
 
     # ---------- drawing ----------
@@ -1125,51 +1138,42 @@ class Cat:
         def S(along, across=0.0):
             return grip[0] + ex * along + nxs * across, grip[1] + ey * along + nys * across
 
-        tip = S(3.4 + BLADE_LEN)
+        tip = S(3.6 + BLADE_LEN)
 
         # ---- arms ----
         def arm(sh, hand, near, part):
-            """part: 0 = whole arm, 1 = upper only, 2 = forearm and paw only."""
+            """part: 0 = whole arm, 1 = upper only, 2 = paw and the end of the gauntlet."""
             el = _ik(sh[0], sh[1], hand[0], hand[1], UPPER, FORE, -1)
-            fur, steel = (COAT, STEEL) if near else (COAT_FAR, STEEL_FAR)
-            up = _taper(sh, el, 5.6, 5.0)
-            fo = _taper(el, hand, 5.4, 4.8)
-            if part == 2:
-                el = (_lerp(el[0], hand[0], 0.5), _lerp(el[1], hand[1], 0.5))
-                fo = _taper(el, hand, 5.1, 4.8)
-            cuff = _taper((_lerp(el[0], hand[0], 0.12), _lerp(el[1], hand[1], 0.12)),
-                          (_lerp(el[0], hand[0], 0.3), _lerp(el[1], hand[1], 0.3)), 6.6, 6.4)
+            fur, steel, paw = (FUR, STEEL, FUR_HI) if near else (FUR_FAR, STEEL_FAR, FUR)
+            up = _taper(sh, el, 6.6, 6.0)
+            e2 = (_lerp(el[0], hand[0], 0.5), _lerp(el[1], hand[1], 0.5)) if part == 2 else el
+            fo = _taper(e2, hand, 6.6, 5.6)
+            cuff = _taper(el, (_lerp(el[0], hand[0], 0.3), _lerp(el[1], hand[1], 0.3)), 8.0, 7.0)
             if part != 2:
                 poly(up, OUT, width=2.0)
-                poly(_circle(el[0], el[1], 2.6, 8), OUT, width=2.0)
             if part != 1:
                 poly(fo, OUT, width=2.0)
-                poly(_circle(hand[0], hand[1], 3.2, 10), OUT, width=2.0)
+                poly(_circle(hand[0], hand[1], 3.4, 10), OUT, width=2.0)
             if part != 2:
                 poly(up, fur, outline="")
-                poly(_circle(el[0], el[1], 2.6, 8), steel, outline="")
             if part != 1:
                 poly(fo, steel, outline="")
-                poly(cuff, steel)
-                poly(_circle(hand[0], hand[1], 3.2, 10), steel, outline="")
-                if near:
-                    line([(_lerp(el[0], hand[0], 0.45), _lerp(el[1], hand[1], 0.45) + 1.2),
-                          (_lerp(el[0], hand[0], 0.85), _lerp(el[1], hand[1], 0.85) + 1.2)],
-                         STEEL_HI, 1.0)
+                if part == 0:
+                    poly(cuff, steel)
+                poly(_circle(hand[0], hand[1], 3.4, 10), paw, outline="")
+            return el
 
         head = sk["head"]
         roll = p["roll"] + self.shake * 9 * math.sin(now * 40 + 1)
-        fx, fy = p["lx"] * 5.2, p["ly"] * 2.6 - 1.0
-        bow_local = (11.5 - p["lx"] * 2.0, 13.5)
+        fx, fy = p["lx"] * 5.4, p["ly"] * 2.6 - 1.4
+        bow_local = (6.6 - p["lx"] * 2.0, 15.8)
         bx_, by_ = _rotate([bow_local], roll)[0]
         bow_at = (head[0] + bx_, head[1] + by_)
 
         sf = sk["sf"]
-        fh = [sf[0] + p["fhx"] + amp * (1 - rb) * 3.0 * math.sin(2 * math.pi * ph)
-              + amp * rb * 3 * math.sin(2 * math.pi * ph),
-              sf[1] + p["fhy"]]
+        fh = [sf[0] + p["fhx"] + amp * 3.0 * math.sin(2 * math.pi * ph), sf[1] + p["fhy"]]
         if p["fbl"] > 0.01:
-            bx2, by2 = S(p["fbd"], 0.5)
+            bx2, by2 = S(p["fbd"], 0.4)
             fh = [_lerp(fh[0], bx2, p["fbl"]), _lerp(fh[1], by2, p["fbl"])]
         if p["fbow"] > 0.01:
             fh = [_lerp(fh[0], bow_at[0] + 3.5, p["fbow"]), _lerp(fh[1], bow_at[1] - 2.5, p["fbow"])]
@@ -1181,18 +1185,18 @@ class Cat:
         # ---- legs ----
         def leg(offset, near):
             steel = STEEL if near else STEEL_FAR
-            fur = COAT if near else COAT_FAR
+            fur = FUR if near else FUR_FAR
             gx, gy, toes = self._foot(ph + offset)
-            hx, hy = hipx + (-0.8 if near else 1.6), hipy + (0.0 if near else 0.4)
-            stand_x = (-2.2 if near else 3.4) + p["wide"] * (-2.5 if near else 3.0)
+            hx, hy = hipx + (-1.2 if near else 2.0), hipy + (0.0 if near else 0.4)
+            stand_x = (-4.2 if near else 4.8) + p["wide"] * (-2.5 if near else 3.0)
             fxx = hipx + _lerp(stand_x, gx, amp)
             fyy = amp * gy
             th = math.radians(amp * toes)
-            tipx, tipy = fxx + 4.6, fyy + 2.3
+            tipx, tipy = fxx + 4.8, fyy + 2.7
             jx, jy = tipx - TOE * math.cos(th), tipy + TOE * math.sin(th)
             st = p["sit"]
             if st > 0.001:            # sitting: legs out in front, toes up
-                sjx, sjy = hipx + (15.5 if near else 17.0), 3.0 + (0.0 if near else 0.6)
+                sjx, sjy = hipx + (14.0 if near else 15.5), 3.6 + (0.0 if near else 0.6)
                 jx, jy = _lerp(jx, sjx, st), _lerp(jy, sjy, st)
                 th = _lerp(th, math.radians(-62 + 5 * math.sin(now * 1.4 + (0 if near else 1.5))), st)
             if dg > 0.001:
@@ -1202,49 +1206,52 @@ class Cat:
             tip_ = (jx + TOE * ct, jy - TOE * st_)
             kx, ky = _ik(hx, hy, jx, jy, THIGH, SHIN, 1)
             parts = (
-                (_taper((hx, hy), (kx, ky), 8.0, 6.6), fur),
-                (_taper((kx, ky), (jx, jy), 6.8, 5.8), steel),          # greave
-                (_circle(jx, jy, 3.3, 9), steel),                         # heel
-                (_taper((jx - 0.8 * ct, jy + 0.8 * st_), tip_, 6.4, 3.6), steel),   # sabaton
-                (_circle(tip_[0] - 0.4 * ct, tip_[1] + 0.4 * st_, 1.9, 7), steel),
-                (_circle(kx, ky, 3.5, 9), steel),                         # knee cop
+                (_taper((hx, hy), (kx, ky), 9.4, 8.2), fur),
+                (_taper((kx, ky), (jx, jy), 8.6, 7.4), steel),            # greave
+                (_circle(jx, jy, 3.9, 10), steel),                          # heel
+                (_taper((jx - 0.8 * ct, jy + 0.8 * st_), tip_, 7.8, 5.2), steel),   # sabaton
+                (_circle(tip_[0] - 0.2 * ct, tip_[1] + 0.2 * st_, 2.7, 8), steel),
+                (_circle(kx, ky, 4.1, 10), steel),                          # knee cop
             )
             for pts, _ in parts:
                 poly(pts, OUT, width=2.0)
             for pts, tone in parts:
                 poly(pts, tone, outline="")
             if near:
-                line([(kx + 1.2, ky - 2.5), (jx + 1.6, jy + 2.0)], STEEL_HI, 1.0)
-                line([(_lerp(jx, tip_[0], 0.35) + 1.6 * st_, _lerp(jy, tip_[1], 0.35) + 1.6 * ct),
-                      (_lerp(jx, tip_[0], 0.35) - 2.2 * st_, _lerp(jy, tip_[1], 0.35) - 2.2 * ct)],
-                     STEEL_DK, 0.8)
-                poly(_circle(kx, ky, 1.2, 6), GOLD, outline="")
+                line([(kx + 1.8, ky - 3.2), (jx + 2.2, jy + 2.4)], STEEL_HI, 1.2)
+                for f in (0.3, 0.62):   # sabaton plates
+                    qx, qy = _lerp(jx, tip_[0], f), _lerp(jy, tip_[1], f)
+                    line([(qx + 2.6 * st_, qy + 2.6 * ct), (qx - 2.4 * st_, qy - 2.4 * ct)], STEEL_DK, 0.8)
+                line([(tip_[0] - 2.2 * ct + 1.8 * st_, tip_[1] + 2.2 * st_ + 1.8 * ct),
+                      (tip_[0] + 0.4 * ct + 1.5 * st_, tip_[1] - 0.4 * st_ + 1.5 * ct)], STEEL_HI, 1.0)
+                poly(_circle(kx, ky, 1.1, 6), STEEL_DK, outline="")
 
         # ---- back to front ----
-        if not far_front:
-            arm(sf, fh, False, 0)
-        else:
-            arm(sf, fh, False, 1)
+        arm(sf, fh, False, 1 if far_front else 0)
         leg(0.5, False)
 
-        # cape: hangs from the collar, streams out behind at speed
+        # cape: off-white cloth from the collar, flowing out behind
         crx, cry = B([CAPE_ROOT])[0]
-        ca = math.radians(249 + p["cape"] - 1.2 * self.tail - 14 * amp * (1 - rb)
+        ca = math.radians(247 + p["cape"] - 1.2 * self.tail - 16 * amp * (1 - rb)
                           + 3 * math.sin(now * 1.3) + (1.6 * d * self.lag if mode == "held" else 0))
-        cl = 19.5
+        cl = 26.0 - 9 * p["sit"]
         cdx, cdy = math.cos(ca), math.sin(ca)
         cnx, cny = -cdy, cdx
         flut = math.sin(now * (9 if rb > 0.3 or mode in ("held", "fall") else 2.2))
-        hem0 = (crx + cdx * cl - cnx * 8.5, cry + cdy * cl - cny * 8.5 + flut * 1.0)
-        hem1 = (crx + cdx * (cl + 1.5) + cnx * 5.5, cry + cdy * (cl + 1.5) + cny * 5.5 - flut * 1.0)
-        hemm = (crx + cdx * (cl - 1.5) - cnx * 0.5, cry + cdy * (cl - 1.5) - cny * 0.5)
-        cape = [B([(-2.5, 22.5)])[0], (crx - cnx * 5.5 + cdx * 8, cry - cny * 5.5 + cdy * 8), hem0, hemm,
-                hem1, (crx + cnx * 4.5 + cdx * 8, cry + cny * 4.5 + cdy * 8), B([(-8.5, 17.5)])[0]]
-        poly(cape, CAPE)
-        poly([cape[0], cape[1], hem0, hemm, (crx + cdx * 9, cry + cdy * 9)], CAPE_SH, outline="")
-        line([hem0, hemm, hem1], GOLD, 1.2)
 
-        # tail: a chain of segments that curls, swishes and puffs up
+        def C(along, across):
+            y = cry + cdy * along + cny * across
+            return crx + cdx * along + cnx * across, max(y, 1.2) if grounded else y
+
+        hem0, hemm, hem1 = C(cl + flut, -12.5), C(cl - 2.0, -2.5 + flut), C(cl + 1.0 - flut, 7.0)
+        top0, top1 = B([(-1.5, 23.0)])[0], B([(-10.0, 16.0)])[0]
+        cape = [top0, C(9, -8.0), hem0, C(cl - 1.2, -7.5), hemm, C(cl - 1.0, 2.5), hem1, C(10, 5.5), top1]
+        poly(cape, CAPE)
+        poly([C(4, -1.5), C(10, -3.5), C(cl - 3.0, -2.5 + flut), hem1, C(10, 5.2), top1], CAPE_SH,
+             outline="")
+        line([C(7, -5.5), C(cl * 0.55, -8.0), C(cl - 3.5, -8.5)], CAPE_SH, 1.2, smooth=True)
+
+        # tail: a fluffy chain of segments that curls, swishes and puffs up
         trx, try_ = B([TAIL_ROOT])[0]
         n = 8
         ang0 = 180 - p["tlift"] + sk["lean"] * 0.4
@@ -1256,9 +1263,9 @@ class Cat:
                 + p["tswish"] * f * math.sin(now * p["tfreq"] * 2 - i * 0.55) \
                 + (2.2 * d * self.lag * f if mode == "held" else 0.0)
             a2 = math.radians(a2)
-            x2, y2 = pts[-1][0] + 3.3 * math.cos(a2), pts[-1][1] + 3.3 * math.sin(a2)
-            if grounded and y2 < 1.8:
-                y2 = 1.8
+            x2, y2 = pts[-1][0] + 3.8 * math.cos(a2), pts[-1][1] + 3.8 * math.sin(a2)
+            if grounded and y2 < 2.6:
+                y2 = 2.6
             pts.append((x2, y2))
         left, right = [], []
         for i, (x2, y2) in enumerate(pts):
@@ -1266,38 +1273,52 @@ class Cat:
             x1, y1 = pts[min(i + 1, n)]
             ln = math.hypot(x1 - x0, y1 - y0) or 1.0
             f = i / n
-            r = (2.3 + 2.0 * math.sin(math.pi * min(1.0, f * 1.15)) ** 0.8) * (1 + 0.75 * puff)
-            if puff > 0.05 and 0 < i < n:
-                r += puff * (0.9 if i % 2 else -0.5)
+            r = (2.8 + 3.0 * math.sin(math.pi * min(1.0, f * 1.15)) ** 0.8) * (1 + 0.6 * puff)
+            if 0 < i < n:          # long fur: a slightly ragged edge, spikier when puffed
+                r += (0.35 + 0.9 * puff) * (1 if i % 2 else -0.6)
             tx, ty = -(y1 - y0) / ln, (x1 - x0) / ln
             left.append((x2 + tx * r, y2 + ty * r))
             right.append((x2 - tx * r, y2 - ty * r))
         endx, endy = pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]
         cap_pt = (pts[-1][0] + endx * 0.9, pts[-1][1] + endy * 0.9)
-        poly(left + [cap_pt] + right[::-1], COAT, smooth=True)
-        for i in (2, 4):
-            poly([left[i], left[i + 1], right[i + 1], right[i]], COAT_DARK, outline="", smooth=True)
+        poly(left + [cap_pt] + right[::-1], FUR, smooth=True)
+        poly([pts[2], right[3], right[4], right[5], pts[6], pts[4]], FUR_SH, outline="", smooth=True)
         poly([left[n - 1], left[n], cap_pt, right[n], right[n - 1]], CREAM, outline="", smooth=True)
 
-        poly(B(PELVIS), COAT)
+        poly(B(PELVIS), FUR)
         leg(0.0, True)
-        poly(B(FAULD), STEEL)
-        line(B([(-3.2, 5.0), (-3.8, -3.0)]), STEEL_SH, 0.9)
-        ts = 1 - 0.75 * p["sit"]
-        poly(B([(x, y * ts if y < 0 else y) for x, y in TABARD]), CAPE)
-        line(B([(8.6, -5.6 * ts), (5.2, -8.1 * ts), (1.8, -5.6 * ts)]), GOLD, 1.1)
+        # chainmail skirt with plate tassets over it
+        ts = 1 - 0.5 * p["sit"]
+        poly(B([(x, y * ts if y < 0 else y) for x, y in MAIL_SKIRT]), MAIL)
+        for row in MAIL_ROWS:
+            line(B([(x, y * ts if y < 0 else y) for x, y in row]), MAIL_HI, 0.8)
+        for i, plate in enumerate(TASSETS):
+            pl = [(x, y * ts if y < 0 else y) for x, y in plate]
+            poly(B(pl), STEEL)
+            mx_ = (pl[0][0] + pl[1][0]) / 2
+            line(B([(mx_ - 1.8, 2.2), (mx_, 0.0), (mx_ + 1.8, 2.2)]), STEEL_DK, 0.8)
+            line(B([(pl[0][0] + 1.0, 4.2), (pl[0][0] + 1.3, 0.4 * ts)]), STEEL_HI, 1.0)
         br = sk["breath"]
         cuir = [(x * (1 + 0.012 * br), y + br * (y / 23.0)) for x, y in CUIRASS]
         poly(B(cuir), STEEL, smooth=True)
         poly(B(CUIRASS_SH), STEEL_SH, outline="", smooth=True)
-        line(B([(7.6, 18.0), (9.6, 13.0), (9.2, 8.5)]), STEEL_HI, 1.5, smooth=True)
-        line(B([(-8.4, 5.4), (1.0, 4.4), (10.0, 5.8)]), GOLD, 2.0)
-        line(B([(-8.4, 4.4), (1.0, 3.4), (10.0, 4.8)]), GOLD_SH, 0.8)
-        for i, pts_ in enumerate(EMBLEM):
-            poly(B(pts_), GOLD, outline=GOLD_SH if i == 0 else "")
+        line(B([(8.6, 18.4), (11.0, 13.0), (10.6, 8.5)]), STEEL_HI, 1.6, smooth=True)
+        for i, curl in enumerate(FILIGREE):
+            line(B(curl), STEEL_DK, 0.8, smooth=True)
+        poly(B(_taper((-8.6, 19.0), (11.6, 8.6), 2.4, 2.4)), LEATHER)       # shoulder strap
+        poly(B(BELT), LEATHER)
+        line(B([(-9.4, 6.4), (1.0, 5.4), (4.2, 5.8)]), LEATHER_HI, 0.9)
+        poly(B(_taper((-9.0, 4.2), (5.6, -2.2 * ts), 2.2, 2.2)), LEATHER)   # sword belt
+        poly(B(BUCKLE), GOLD, outline=GOLD_SH)
+        poly(B(_rect(5.6, 4.9, 7.0, 6.3)), LEATHER, outline="")
+        for rx_, ry_ in ((-7.6, 9.4), (-6.6, 16.6), (11.2, 10.6)):          # rivets
+            poly(B(_circle(rx_, ry_, 0.75, 6)), STEEL_DK, outline="")
+        poly(B(COWL), CAPE)
+        fl_ = 1 + 0.06 * fluff
+        poly(B([(7 + (x - 7) * fl_, 22 + (y - 22) * fl_) for x, y in RUFF]), CREAM)
         # jingle marks when the armour rattles
         if self.shake > 0.3 or (mode == "held" and self.kick_amp > 0.75 and int(now * 8) % 2 == 0):
-            for sx_, sy_, a_ in ((-15, 16, 150), (15.5, 15, 30), (-13, 6, 200)):
+            for sx_, sy_, a_ in ((-16, 16, 150), (17.5, 15, 30), (-14, 5, 200)):
                 bx1, by1 = B([(sx_, sy_)])[0]
                 a_ = math.radians(a_)
                 line([(bx1, by1), (bx1 + 3 * math.cos(a_), by1 + 3 * math.sin(a_))], SPARK, 1.2)
@@ -1310,45 +1331,59 @@ class Cat:
         # ---- sword arm and sword ----
         sn = sk["sn"]
         el = _ik(sn[0], sn[1], grip[0], grip[1], UPPER, FORE, -1)
-        up = _taper(sn, el, 5.8, 5.2)
-        fo = _taper(el, grip, 5.6, 5.0)
+        up = _taper(sn, el, 6.8, 6.2)
+        fo = _taper(el, grip, 6.8, 5.8)
         poly(up, OUT, width=2.0)
         poly(fo, OUT, width=2.0)
-        poly(_circle(el[0], el[1], 2.8, 8), OUT, width=2.0)
-        poly(up, COAT, outline="")
+        poly(up, FUR, outline="")
         poly(fo, STEEL, outline="")
-        poly(_circle(el[0], el[1], 2.8, 8), STEEL, outline="")
         glow = p["glow"]
+        bl = 3.6 + BLADE_LEN
         if glow > 0.3:
-            r = 3.2 + 0.7 * math.sin(now * 3.0)
-            halo = [S(2.0, r), S(3.4 + BLADE_LEN - 2, r * 0.8), S(3.4 + BLADE_LEN + 2.5),
-                    S(3.4 + BLADE_LEN - 2, -r * 0.8), S(2.0, -r)]
-            stip(halo, GLOW, "gray50")
-        poly([S(-3.4, 1.0), S(2.8, 1.0), S(2.8, -1.0), S(-3.4, -1.0)], LEATHER)
-        poly(_circle(*S(-4.3), 1.9, 8), GOLD)
-        blade = [S(3.0, 1.7), S(3.4 + BLADE_LEN - 4.5, 1.5), tip, S(3.4 + BLADE_LEN - 4.5, -1.5), S(3.0, -1.7)]
+            r = 4.2 + 0.8 * math.sin(now * 3.0)
+            stip([S(2.0, r), S(bl - 3, r * 0.8), S(bl + 3.0), S(bl - 3, -r * 0.8), S(2.0, -r)],
+                 GLOW, "gray50")
+        poly([S(-4.6, 1.1), S(3.0, 1.1), S(3.0, -1.1), S(-4.6, -1.1)], LEATHER)
+        poly(_circle(*S(-5.8), 2.4, 9), GOLD, outline=GOLD_SH)
+        blade = [S(3.4, 2.5), S(bl - 6.0, 2.1), tip, S(bl - 6.0, -2.1), S(3.4, -2.5)]
         poly(blade, GLOW_HI if glow > 0.5 else BLADE)
-        line([S(5.0), S(3.4 + BLADE_LEN - 6)], GLOW if glow > 0.5 else BLADE_SH, 0.8)
-        poly([S(2.3, 5.2), S(3.9, 5.2), S(3.9, -5.2), S(2.3, -5.2)], GOLD)
-        poly(_circle(grip[0], grip[1], 3.3, 10), STEEL)
-        line([(grip[0] - 1.2, grip[1] + 1.3), (grip[0] + 1.0, grip[1] + 1.6)], STEEL_HI, 1.0)
-        cuff = _taper((_lerp(el[0], grip[0], 0.12), _lerp(el[1], grip[1], 0.12)),
-                      (_lerp(el[0], grip[0], 0.32), _lerp(el[1], grip[1], 0.32)), 6.8, 6.6)
+        poly([S(3.6, 0.0), S(bl - 1.2, 0.0), S(bl - 6.0, -1.9), S(3.6, -2.3)],
+             GLOW if glow > 0.5 else BLADE_SH, outline="")                  # one cel-shaded bevel
+        line([S(5.5, 1.2), S(bl - 9, 1.0)], WHITE, 0.9)
+        poly([S(2.0, 8.2), S(3.0, 8.8), S(4.0, 8.2), S(4.4, 1.5), S(4.4, -1.5), S(4.0, -8.2),
+              S(3.0, -8.8), S(2.0, -8.2), S(1.8, 0.0)], GOLD, outline=GOLD_SH)
+        poly(_circle(*S(3.1), 1.0, 6), GOLD_SH, outline="")
+        if p["fbl"] > 0.6 and p["fbd"] < 1.0:      # the other paw, lower on the grip
+            poly(_circle(*S(p["fbd"] - 1.4, 0.2), 3.2, 10), FUR, outline=OUT)
+        poly(_circle(grip[0], grip[1], 3.5, 10), FUR_HI)
+        line([S(-1.6, -1.2), S(-1.6, 1.4)], FUR_SH, 0.8)
+        line([S(0.4, -1.4), S(0.4, 1.6)], FUR_SH, 0.8)
+        cuff = _taper(el, (_lerp(el[0], grip[0], 0.3), _lerp(el[1], grip[1], 0.3)), 8.4, 7.2)
         poly(cuff, STEEL)
-        # pauldron
-        poly(_ellipse(sn[0] - 0.2, sn[1] + 0.6, 5.6, 4.7, math.radians(-sk["lean"]) + 0.15, 14), STEEL)
-        line([(sn[0] - 4.4, sn[1] - 1.2), (sn[0] + 0.2, sn[1] - 3.2), (sn[0] + 4.6, sn[1] - 0.6)],
-             GOLD, 1.2, smooth=True)
-        line([(sn[0] - 1.5, sn[1] + 3.4), (sn[0] + 2.2, sn[1] + 3.0)], STEEL_HI, 1.2)
+        line([(_lerp(el[0], grip[0], 0.42), _lerp(el[1], grip[1], 0.42) + 1.6),
+              (_lerp(el[0], grip[0], 0.8), _lerp(el[1], grip[1], 0.8) + 1.4)], STEEL_HI, 1.1)
+        # big rounded pauldron: a lower lame, the dome, engraving and rivets
+        pa = math.radians(-sk["lean"]) + 0.12
+
+        def P(pts):
+            return [(sn[0] + x, sn[1] + y) for x, y in _rotate(pts, math.degrees(pa))]
+        poly(P(_ellipse(-1.4, -2.4, 5.6, 3.6, 0, 12)), STEEL_SH)
+        poly(P(_ellipse(-1.2, 1.2, 6.9, 5.7, 0, 16)), STEEL)
+        line(P([(-6.4, -1.6), (-1.2, -3.4), (4.4, -1.2)]), STEEL_DK, 0.9, smooth=True)
+        line(P([(-5.0, 3.8), (-1.8, 5.4), (1.8, 4.8)]), STEEL_HI, 1.6, smooth=True)
+        line(P([(-2.6, 1.6), (-0.4, 2.6), (1.0, 1.0), (-0.4, -0.4), (-1.6, 0.8)]), STEEL_DK, 0.8, smooth=True)
+        for rx_, ry_ in ((-6.0, 0.2), (3.6, 0.6)):
+            poly(P(_circle(rx_, ry_, 0.75, 6)), STEEL_DK, outline="")
 
         # polishing cloth on the blade
-        if p["fbl"] > 0.5 and mode == "stand" and self.idle == "polish":
-            poly([S(p["fbd"] - 2.6, 2.6), S(p["fbd"] + 2.6, 2.9), S(p["fbd"] + 3.0, -2.2),
-                  S(p["fbd"] + 0.5, -3.6), S(p["fbd"] - 2.4, -2.4)], CREAM, smooth=True)
+        if p["fbl"] > 0.5 and mode == "stand" and self.idle == "polish" and p["fbd"] > 3:
+            cx_, cy_ = fh
+            poly([(cx_ - 2.8, cy_ + 2.8), (cx_ + 2.8, cy_ + 3.2), (cx_ + 3.2, cy_ - 2.4),
+                  (cx_ + 0.5, cy_ - 3.8), (cx_ - 2.6, cy_ - 2.6)], WHITE, smooth=True)
             it = now - self.stand_t0
             if it > 2.0:                     # it's getting shiny
                 tw = abs(math.sin(now * 4.0))
-                poly(_star(*S(3.4 + BLADE_LEN - 3, 0.5), 1.4 + 2.2 * tw, now), WHITE, outline=SPARK)
+                poly(_star(*S(bl - 12, 0.5), 1.4 + 2.2 * tw, now), WHITE, outline=SPARK)
         if mode == "stand" and self.idle == "polish" and 4.9 < now - self.stand_t0 < 5.9:
             tw = math.sin(math.pi * (now - self.stand_t0 - 4.9))
             poly(_star(tip[0], tip[1], 5.0 * tw, now * 2), WHITE, outline=SPARK)
@@ -1360,7 +1395,7 @@ class Cat:
                 and tip[1] < self._tips[0][1] - 4:
             t0_, t1_ = self._tips[0], self._tips[1]
             if math.hypot(tip[0] - t0_[0], tip[1] - t0_[1]) > 9:
-                inner = [(_lerp(grip[0], q[0], 0.55), _lerp(grip[1], q[1], 0.55)) for q in (tip, t1_, t0_)]
+                inner = [(_lerp(grip[0], q[0], 0.82), _lerp(grip[1], q[1], 0.82)) for q in (tip, t1_, t0_)]
                 stip([t0_, t1_, tip] + inner, GLOW_HI, "gray50")
 
         # sparkles round a glowing sword
@@ -1368,7 +1403,7 @@ class Cat:
             for i in range(3):
                 tw = math.sin(now * 3.4 + i * 2.1)
                 if tw > 0:
-                    qx, qy = S(8 + 8.5 * i + 2 * math.sin(now + i), (4.5 + i) * (1 if i % 2 else -1))
+                    qx, qy = S(10 + 14 * i + 2 * math.sin(now + i), (5.5 + i) * (1 if i % 2 else -1))
                     poly(_star(qx, qy, 0.8 + 2.0 * tw, now * 0.8 + i), GLOW_HI, outline=GLOW)
 
         # dust and sparks kicked up by a landing
@@ -1441,111 +1476,114 @@ class Cat:
         ft = now - self._flick_at
         if 0 <= ft < 0.22:
             flick = math.sin(math.pi * ft / 0.22)
-        for i, (bx, sgn) in enumerate(((-11.0, -1), (10.5, 1))):
+        for i, (bx, sgn) in enumerate(((-12.5, -1), (12.0, 1))):
             bx -= lx * 2.0
-            wd = 6.2 * (1 - 0.22 * lx * sgn)
+            wd = 7.0 * (1 - 0.2 * lx * sgn)
             back = p["ear"] * 48 + (16 * flick if i == self._flick_ear else 0.0)
-            outer = _rotate([(-wd, -3.0), (sgn * 1.6, 14.5), (wd, -3.0)], -sgn * back * 0.9 - sgn * 14)
-            inner = _rotate([(-wd * 0.52, -1.0), (sgn * 1.3, 10.2), (wd * 0.52, -1.0)],
-                            -sgn * back * 0.9 - sgn * 14)
-            poly(place([(bx + x, 11.5 + y) for x, y in outer]), COAT)
-            poly(place([(bx + x, 11.5 + y) for x, y in inner]), PINK, outline="")
-        fl = 1 + 0.035 * p["fluff"]
-        poly(place([(x * fl, y * fl) for x, y in HEAD_SHAPE]), COAT)
-        # tabby stripes on the forehead and cheeks
-        for sx in (-3.6, 0.0, 3.6):
-            x0 = fx * 0.75 + sx
-            poly(place([(x0 - 1.0, 14.6 - abs(sx) * 0.22), (x0 + 1.0, 14.6 - abs(sx) * 0.22),
-                        (x0 + sx * 0.05, 9.4 + abs(sx) * 0.35)]), COAT_DARK, outline="")
-        for sgn in (-1, 1):
-            ex0 = sgn * 17.6
-            if abs(fx * 0.3 + ex0) < 18.6:
-                line(place([(ex0, 1.5), (ex0 - sgn * 3.6, 0.6)]), COAT_DARK, 1.2)
-                line(place([(ex0 - sgn * 0.4, -1.6), (ex0 - sgn * 3.2, -2.0)]), COAT_DARK, 1.2)
+            ang = -sgn * back * 0.9 - sgn * 16
+            outer = _rotate([(-wd, -3.0), (-wd * 0.5, 8.0), (sgn * 1.8, 15.5), (wd * 0.55, 8.0), (wd, -3.0)], ang)
+            inner = _rotate([(-wd * 0.5, -1.0), (sgn * 1.4, 11.0), (wd * 0.5, -1.0)], ang)
+            tuft = _rotate([(-wd * 0.5, -1.0), (-sgn * 0.6, 5.6), (wd * 0.1, 0.6), (sgn * 1.9, 4.2),
+                            (wd * 0.5, -1.0)], ang)
+            poly(place([(bx + x, 12.0 + y) for x, y in outer]), FUR)
+            poly(place([(bx + x, 12.0 + y) for x, y in inner]), EAR_PINK, outline="")
+            poly(place([(bx + x, 12.0 + y) for x, y in tuft]), FUR_HI, outline="")
+        fl = 1 + 0.04 * p["fluff"]
+        poly(place([(x * fl, y * fl) for x, y in HEAD_SHAPE]), FUR)
+        poly(place(HEAD_SHADE), FUR_SH, outline="")                # the one shadow tone
+        # lighter fur on the brow, darker tabby marks on the forehead
+        poly(place(_ellipse(fx * 0.8, 9.2, 9.5, 4.6, 0, 14)), FUR_HI, outline="")
+        for sx in (-4.0, 0.0, 4.0):
+            x0 = fx * 0.8 + sx
+            poly(place([(x0 - 1.1, 15.6 - abs(sx) * 0.25), (x0 + 1.1, 15.6 - abs(sx) * 0.25),
+                        (x0 + sx * 0.08, 9.6 + abs(sx) * 0.35)]), FUR_DARK, outline="")
         # muzzle and blush
         mx, my = fx * 1.25, fy - 5.6
-        poly(place(_ellipse(mx, my, 7.4, 4.9, 0, 16)), CREAM, outline="")
+        poly(place(_ellipse(mx, my, 8.6, 5.4, 0, 16)), CREAM, outline="")
         for sgn in (-1, 1):
-            poly(place(_ellipse(fx + sgn * 11.2, fy - 3.2, 2.7, 1.5, 0, 10)), BLUSH, outline="")
+            poly(place(_ellipse(fx + sgn * 12.6, fy - 3.4, 3.2, 1.7, 0, 10)), BLUSH, outline="")
 
-        # eyes
+        # eyes: big, round, dark and glossy
         lid, slant, happy = p["lid"], p["slant"], p["happy"]
+        big = 0.93 + 0.07 * min(1.4, p["pup"])
         for sgn in (-1, 1):
-            ex0 = fx + sgn * 7.3
-            ey0 = fy + 2.0
-            rx = 3.7 * (1 - 0.26 * max(0.0, lx * sgn))
-            ry = 4.8
+            ex0 = fx + sgn * 8.0 + p["gx"] * 0.5
+            ey0 = fy + 1.8 + p["gy"] * 0.4
+            rx = 4.5 * big * (1 - 0.24 * max(0.0, lx * sgn))
+            ry = 5.0 * big
             if lid > 0.8:
                 if happy > 0.5:
-                    line(place([(ex0 - rx, ey0 - 0.8), (ex0, ey0 + 1.6), (ex0 + rx, ey0 - 0.8)]),
-                         EYE, 1.5, smooth=True)
+                    line(place([(ex0 - rx, ey0 - 0.8), (ex0, ey0 + 1.8), (ex0 + rx, ey0 - 0.8)]),
+                         EYE, 1.6, smooth=True)
                 else:
-                    line(place([(ex0 - rx, ey0 + 0.3), (ex0, ey0 - 1.4), (ex0 + rx, ey0 + 0.3)]),
-                         EYE, 1.5, smooth=True)
-                continue
-            poly(place(_ellipse(ex0, ey0, rx, ry, 0, 14)), EYE)
-            poly(place(_ellipse(ex0, ey0 - 0.4, rx * 0.84, ry * 0.84, 0, 12)), IRIS, outline="")
-            poly(place(_ellipse(ex0, ey0 - 2.2, rx * 0.6, ry * 0.36, 0, 10)), IRIS_HI, outline="")
-            px_ = ex0 + p["gx"] * 0.9
-            py_ = ey0 + p["gy"] * 0.9
-            pr = min(1.0, 0.72 * p["pup"])
-            poly(place(_ellipse(px_, py_, rx * pr * 0.82, ry * min(0.9, 0.78 + 0.1 * p["pup"]), 0, 12)),
-                 EYE, outline="")
-            poly(place(_circle(px_ - 1.1, py_ + 1.9, 1.25, 8)), WHITE, outline="")
-            poly(place(_circle(px_ + 1.2, py_ - 1.7, 0.6, 6)), WHITE, outline="")
-            if lid > 0.04 or slant > 0.04:
-                # eyelid: covers the top of the eye, slanting down towards the nose when cross
-                top = ey0 + ry + 1.0
-                base = ey0 + ry - lid * 2 * ry
-                inn = base - slant * 2.6
-                out = base + slant * 1.2
-                xo, xi = ex0 + sgn * (rx + 0.9), ex0 - sgn * (rx + 0.9)
-                poly(place([(xo, top), (xi, top), (xi, inn), (xo, out)]), COAT, outline="")
-                line(place([(xi, inn), (xo, out)]), OUT, 1.3)
+                    line(place([(ex0 - rx, ey0 + 0.3), (ex0, ey0 - 1.5), (ex0 + rx, ey0 + 0.3)]),
+                         EYE, 1.6, smooth=True)
+            else:
+                poly(place(_ellipse(ex0, ey0, rx, ry, 0, 16)), EYE)
+                poly(place(_ellipse(ex0 + p["gx"] * 0.5, ey0 - 2.0 + p["gy"] * 0.4, rx * 0.66, ry * 0.42,
+                                    0, 10)), EYE_GLOSS, outline="")
+                hx_, hy_ = ex0 + p["gx"] * 0.9, ey0 + p["gy"] * 0.8
+                poly(place(_circle(hx_ - 1.4, hy_ + 2.0, 1.55, 8)), WHITE, outline="")
+                poly(place(_circle(hx_ + 1.5, hy_ - 1.6, 0.8, 6)), WHITE, outline="")
+                if lid > 0.04 or slant > 0.04:
+                    # eyelid: a flat sulky top edge that slants towards the nose when cross
+                    top = ey0 + ry + 1.0
+                    base = ey0 + ry - lid * 2 * ry
+                    inn = base - slant * 2.6
+                    out = base + slant * 1.2
+                    xo, xi = ex0 + sgn * (rx + 0.9), ex0 - sgn * (rx + 0.9)
+                    poly(place([(xo, top), (xi, top), (xi, inn), (xo, out)]), FUR_HI, outline="")
+                    line(place([(xi, inn), (xo, out)]), OUT, 1.4)
+            if happy < 0.5:                  # determined little brows
+                fur_ = 0.3 + slant - 0.8 * max(0.0, p["pup"] - 1.0) * 2
+                line(place([(ex0 - sgn * 3.6, ey0 + ry + 1.5 - fur_ * 1.5),
+                            (ex0 + sgn * 1.6, ey0 + ry + 2.6 + fur_ * 0.3)]), FUR_DARK, 1.5)
 
-        # nose, mouth, whiskers
-        nx, ny = fx * 1.35, fy - 3.4
+        # nose, pouty mouth, whiskers
+        nx, ny = fx * 1.35, fy - 3.3
         m = p["mouth"]
         if m > 0.08:
-            poly(place(_ellipse(nx, ny - 2.6 - 2.4 * m, 1.6 + 2.2 * m, 0.8 + 3.2 * m, 0, 12)), MOUTH)
+            poly(place(_ellipse(nx, ny - 2.8 - 2.4 * m, 1.7 + 2.3 * m, 0.8 + 3.3 * m, 0, 12)), MOUTH)
             if m > 0.3:
-                poly(place(_ellipse(nx, ny - 3.4 - 3.6 * m, 1.0 + 1.3 * m, 0.5 + 1.2 * m, 0, 8)),
+                poly(place(_ellipse(nx, ny - 3.6 - 3.7 * m, 1.0 + 1.4 * m, 0.5 + 1.2 * m, 0, 8)),
                      TONGUE, outline="")
             if m > 0.45:                     # tiny fangs
                 for sgn in (-1, 1):
-                    poly(place([(nx + sgn * (1.0 + 1.3 * m), ny - 2.0), (nx + sgn * (0.3 + 1.3 * m), ny - 2.0),
-                                (nx + sgn * (0.7 + 1.3 * m), ny - 3.6)]), WHITE, outline="")
+                    poly(place([(nx + sgn * (1.0 + 1.4 * m), ny - 2.2), (nx + sgn * (0.3 + 1.4 * m), ny - 2.2),
+                                (nx + sgn * (0.7 + 1.4 * m), ny - 3.8)]), WHITE, outline="")
         else:
-            line(place([(nx - 2.9, ny - 2.2), (nx - 1.5, ny - 3.3), (nx, ny - 1.9), (nx + 1.5, ny - 3.3),
-                        (nx + 2.9, ny - 2.2)]), OUT, 1.0, smooth=True)
+            line(place([(nx, ny - 1.4), (nx, ny - 2.6)]), OUT, 0.9)
+            line(place([(nx - 2.2, ny - 4.3), (nx, ny - 2.6), (nx + 2.2, ny - 4.3)]), OUT, 1.1)
             if p["tongue"] > 0.3:
-                poly(place(_ellipse(nx + 0.3, ny - 3.9, 1.3, 1.5 * p["tongue"], 0, 8)), TONGUE,
-                     outline=PINK_DARK)
-        poly(place([(nx - 1.7, ny + 0.5), (nx + 1.7, ny + 0.5), (nx, ny - 1.5)]), PINK, outline=PINK_DARK)
+                poly(place(_ellipse(nx + 0.3, ny - 4.4, 1.3, 1.5 * p["tongue"], 0, 8)), TONGUE,
+                     outline=NOSE_DK)
+        poly(place([(nx - 1.8, ny + 0.6), (nx + 1.8, ny + 0.6), (nx, ny - 1.5)]), NOSE, outline=NOSE_DK)
         for sgn in (-1, 1):
-            wx = mx + sgn * 6.4
-            for dy, a_ in ((0.9, 9), (-1.1, -9)):
+            wx = mx + sgn * 7.4
+            for dy, a_ in ((1.0, 10), (-1.0, -8)):
                 a2 = math.radians(a_ + 3 * math.sin(now * 2.3 + dy))
-                line(place([(wx, my + dy), (wx + sgn * 8.6 * math.cos(a2), my + dy + 8.6 * math.sin(a2))]),
-                     OUT, 0.7)
+                line(place([(wx, my + dy), (wx + sgn * 9.5 * math.cos(a2), my + dy + 9.5 * math.sin(a2))]),
+                     CREAM, 1.0)
+                line(place([(wx, my + dy), (wx + sgn * 9.5 * math.cos(a2), my + dy + 9.5 * math.sin(a2))]),
+                     FUR_DARK, 0.6)
 
     @staticmethod
     def _draw_bow(poly, line, at, ang):
-        """The pink bow by the ear."""
+        """The pink satin bow on top of the head, next to one ear."""
         def place(pts):
-            return [(at[0] + x, at[1] + y) for x, y in _rotate(pts, ang + 8)]
+            return [(at[0] + x, at[1] + y) for x, y in _rotate(pts, ang + 10)]
+        for sgn in (-1, 1):                                                  # ribbon tails
+            poly(place([(sgn * 0.8, -0.8), (sgn * 3.4, -7.4), (sgn * 4.6, -5.8), (sgn * 6.0, -6.6),
+                        (sgn * 3.2, -0.6)]), BOW_SH)
         for sgn in (-1, 1):
-            poly(place([(sgn * 1.4, -0.6), (sgn * 3.6, -5.8), (sgn * 5.6, -5.0), (sgn * 3.4, -0.9)]),
-                 BOW_SH)                                                 # ribbon tails
-        for sgn in (-1, 1):
-            loop = [(sgn * 0.8, 0.9), (sgn * 4.6, 4.6), (sgn * 7.9, 3.6), (sgn * 8.3, -0.6),
-                    (sgn * 6.4, -3.4), (sgn * 1.0, -1.1)]
+            loop = [(sgn * 0.8, 1.0), (sgn * 5.0, 5.0), (sgn * 8.6, 3.8), (sgn * 9.0, -0.8),
+                    (sgn * 6.8, -3.6), (sgn * 1.0, -1.2)]
             poly(place(loop), BOW)
-            poly(place([(sgn * 2.2, 0.0), (sgn * 5.6, -1.7), (sgn * 6.4, -2.6), (sgn * 3.0, -1.2)]),
+            poly(place([(sgn * 2.2, -0.2), (sgn * 6.0, -2.0), (sgn * 6.8, -3.0), (sgn * 3.0, -1.4)]),
                  BOW_SH, outline="")
-            line(place([(sgn * 4.4, 3.2), (sgn * 6.6, 2.7)]), BOW_HI, 1.2)
-        poly(place(_ellipse(0, 0, 2.3, 2.6, 0, 10)), BOW)
-        line(place([(-0.7, 1.0), (0.5, 1.2)]), BOW_HI, 1.0)
+            line(place([(sgn * 4.6, 3.5), (sgn * 7.2, 2.9)]), BOW_HI, 1.4)
+        poly(place(_ellipse(0, 0, 2.4, 2.8, 0, 10)), BOW)
+        line(place([(-0.7, 1.1), (0.6, 1.3)]), BOW_HI, 1.0)
 
     def _bubble(self, text, hx, hy):
         c, k = self.c, self.k
