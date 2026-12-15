@@ -1,0 +1,3 @@
+psutil>=5.9
+# Optional: exact GPU usage + VRAM on NVIDIA cards. Without it, Windows GPU counters are used.
+nvidia-ml-py>=12.0

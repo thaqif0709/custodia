@@ -1,0 +1,45 @@
+"""Small JSON config stored in %APPDATA%\\Custodia (or ~/.config/custodia elsewhere)."""
+import json
+import os
+import sys
+from pathlib import Path
+
+DEFAULTS = {
+    "x": None,
+    "y": None,
+    "topmost": True,
+    "alpha": 0.92,
+    "interval_ms": 1000,
+    "last_scan": None,  # {"kind": str, "time": iso str, "result": str, "ok": bool}
+}
+
+
+def config_dir() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home()))
+        return base / "Custodia"
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "custodia"
+
+
+def load() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        with open(config_dir() / "config.json", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            cfg.update({k: v for k, v in data.items() if k in DEFAULTS})
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save(cfg: dict) -> None:
+    try:
+        d = config_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / "config.json.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+        os.replace(tmp, d / "config.json")
+    except OSError:
+        pass
