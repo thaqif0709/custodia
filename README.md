@@ -96,6 +96,7 @@ background; Custodia then shows up in captures again.
 | Open Windows Security | Click the ✓/✗ protection line |
 | Compact mode (one line) | The `–` button in the title bar (the square button on the bar brings the full widget back), or *Compact mode* in the menu or the tray |
 | Hide to tray | `✕` — click the shield icon in the system tray to bring it back |
+| Scan history | Click the last-scan line under Protection, or *Scan history…* in the menu |
 | Exit | *Exit* in the menu, or *Exit Custodia* in the tray |
 
 To check that detection works, save the harmless
@@ -133,6 +134,14 @@ ostrich; a threat gets a notification, the ostrich sprints, and Windows Security
 - Download scans run separately from manual scans, so they never wait for a full scan.
 - Turn it off with *Auto-scan downloads* in the menu, or pick another folder with
   *Downloads folder to watch…*.
+
+## Scan history
+
+Every scan is logged: quick, full and custom scans, auto-scanned downloads and definition
+updates, with the result (clean, threats, quarantined, failed or cancelled) and when it ran.
+Open it by clicking the last-scan line under Protection, or with *Scan history…* in the menu.
+The log is `%APPDATA%\Custodia\scan-history.jsonl` (one JSON object per line), keeps the last
+500 scans, and *Clear* empties it. Windows Security keeps its own, separate protection history.
 
 ## Alerts
 

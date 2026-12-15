@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 
 import psutil
 
-from custodia import __version__, config, notify, scanner, security, startup, tray
+from custodia import __version__, config, history, notify, scanner, security, startup, tray
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
@@ -383,6 +383,152 @@ class TopAppsPopup:
             self.app.popup = None
 
 
+class HistoryPopup:
+    """Glass panel with the most recent scans (manual, downloads and updates)."""
+
+    ROWS = 10
+
+    def __init__(self, app: "CustodiaWidget"):
+        self.app = app
+        self.by = "history"
+        self.alive = True
+        s = self.s = app.s
+        self.win = tk.Toplevel(app.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.configure(bg=BG)
+        p = self.panel = GlassPanel(self.win, s, glass_on=bool(app.cfg.get("glass", True)),
+                                    draggable=False)
+        p.compact = False
+        self.title = p.text(F_TITLE, TEXT)
+        self.title.config(text="Scan history")
+        self.x = p.text(F_TITLE, DIM)
+        self.x.config(text="\u2715")
+        self.rows = []
+        for _ in range(self.ROWS):
+            dot = p.text(F_SMALL, DIM)
+            what = p.text(F_ROW, TEXT)
+            when = p.text(F_SMALL, DIM, anchor="ne")
+            self.rows.append((dot, what, when))
+        self.empty = p.text(F_SMALL, DIM, width=int(250 * s))
+        self.footer = p.text(F_HINT, DIM)
+        self.open_btn = p.text(F_SMALL_B, DIM)
+        self.open_btn.config(text="Open log")
+        self.clear_btn = p.text(F_SMALL_B, DIM)
+        self.clear_btn.config(text="Clear")
+        self.win.bind("<Escape>", lambda e: self.close())
+        self.entries = []
+        self.reload()
+        self._position()
+
+    W = 290
+
+    def reload(self):
+        if not self.alive:
+            return
+        self.entries = history.load()
+        self._layout()
+
+    def _layout(self):
+        p, s = self.panel, self.s
+        pad = int(10 * s)
+        W = int(self.W * s)
+        y = int(9 * s)
+        self.title.place(pad, y)
+        self.x.place(W - pad - measure(F_TITLE, "\u2715"), y)
+        b = self.x.bbox()
+        p.zone("close", (b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4), lambda e: self.close(),
+               [(self.x, DIM, TEXT)])
+        y += linespace(F_TITLE) + int(8 * s)
+
+        shown = self.entries[:self.ROWS]
+        lh = linespace(F_ROW) + int(4 * s)
+        dot_w = measure(F_SMALL, "\u25CF") + int(6 * s)
+        when_w = measure(F_SMALL, "Yesterday 23:59") + int(8 * s)
+        colours = {history.CLEAN: GOOD, history.UPDATED: GOOD, history.THREATS: BAD,
+                   history.REMOVED: BAD, history.FAILED: WARN, history.CANCELLED: DIM}
+        for i, (dot, what, when) in enumerate(self.rows):
+            if i < len(shown):
+                e = shown[i]
+                dot.config(text="\u25CF", fg=colours.get(e.get("result"), DIM))
+                name, outcome = history.describe_parts(e)
+                tail = f" \u00B7 {outcome}"
+                # shorten the file name, never the outcome
+                avail = W - 2 * pad - dot_w - when_w - measure(F_ROW, tail)
+                if measure(F_ROW, name) > avail:
+                    while len(name) > 4 and measure(F_ROW, name + "\u2026") > avail:
+                        name = name[:-1]
+                    name = name.rstrip() + "\u2026"
+                what.config(text=name + tail)
+                when.config(text=history.fmt_when(e.get("time")))
+                dot.place(pad, y + int(1 * s))
+                what.place(pad + dot_w, y)
+                when.place(W - pad, y + int(1 * s))
+                y += lh
+            else:
+                for item in (dot, what, when):
+                    item.config(text="")
+        if not shown:
+            self.empty.config(text="No scans yet. Run a quick scan, or download a file "
+                                   "with auto-scan on, and it will show up here.")
+            self.empty.place(pad, y)
+            eb = self.empty.bbox()
+            y = eb[3] + int(6 * s)
+        else:
+            self.empty.config(text="")
+
+        y += int(4 * s)
+        n = len(self.entries)
+        last_threat = next((e for e in self.entries
+                            if e.get("result") in (history.THREATS, history.REMOVED)), None)
+        foot = f"{n} scan{'s' if n != 1 else ''} logged"
+        if n:
+            when = history.fmt_when(last_threat["time"]) if last_threat else ""
+            if when.startswith(("Today", "Yesterday")):
+                when = when[0].lower() + when[1:]
+            foot += (f" \u00B7 last threat {when}"
+                     if last_threat else " \u00B7 no threats")
+        self.footer.config(text=foot)
+        self.footer.place(pad, y)
+        y += linespace(F_HINT) + int(6 * s)
+
+        self.clear_btn.place(W - pad - measure(F_SMALL_B, "Clear"), y)
+        cb = self.clear_btn.bbox()
+        self.open_btn.place(cb[0] - int(14 * s) - measure(F_SMALL_B, "Open log"), y)
+        ob = self.open_btn.bbox()
+        if n:
+            p.zone("clear", (cb[0] - 4, cb[1] - 3, cb[2] + 4, cb[3] + 3), lambda e: self.clear(),
+                   [(self.clear_btn, DIM, BAD)])
+            p.zone("open", (ob[0] - 4, ob[1] - 3, ob[2] + 4, ob[3] + 3),
+                   lambda e: history.open_file(), [(self.open_btn, DIM, TEXT)])
+            self.clear_btn.set_visible(True)
+            self.open_btn.set_visible(True)
+        else:
+            p.remove_zone("clear")
+            p.remove_zone("open")
+            self.clear_btn.set_visible(False)
+            self.open_btn.set_visible(False)
+        y = cb[3] + int(9 * s)
+        p.resize(W, y)
+        self._position()
+
+    def clear(self):
+        if messagebox.askyesno("Scan history", "Clear the scan history?\n\n"
+                               "This only clears Custodia's log; Windows Security keeps its own "
+                               "protection history.", parent=self.win):
+            history.clear()
+            self.reload()
+
+    def _position(self):
+        TopAppsPopup._position(self)
+
+    def set_glass(self, on):
+        self.panel.glass.set_enabled(on)
+
+    def close(self):
+        TopAppsPopup.close(self)
+
+
 class CustodiaWidget:
     def __init__(self):
         _enable_dpi_awareness()
@@ -530,7 +676,11 @@ class CustodiaWidget:
             self.popup.close()
             if same:
                 return
-        self.popup = TopAppsPopup(self, by)
+        self.popup = HistoryPopup(self) if by == "history" else TopAppsPopup(self, by)
+
+    def _history_changed(self):
+        if isinstance(self.popup, HistoryPopup):
+            self.popup.reload()
 
     # ---------- menu ----------
     def _build_menu(self):
@@ -544,6 +694,7 @@ class CustodiaWidget:
         m.add_command(label="Update virus definitions",
                       command=lambda: self._start_scan(scanner.UPDATE), state=state)
         m.add_command(label="Cancel running scan", command=self.scanner.cancel, state=state)
+        m.add_command(label="Scan history\u2026", command=lambda: self._toggle_popup("history"))
         win = "normal" if sys.platform == "win32" else "disabled"
         self.dl_var = tk.BooleanVar(value=bool(self.cfg.get("auto_scan_downloads", True)))
         m.add_checkbutton(label="Auto-scan downloads", variable=self.dl_var,
@@ -681,6 +832,7 @@ class CustodiaWidget:
         y += linespace(F_SMALL) + int(3 * s)
         self.status.place(pad, y)
         sb = self.status.bbox()
+        p.zone("status", sb, lambda e: self._toggle_popup("history"))
         y = max(y + linespace(F_SMALL), sb[3]) + int(10 * s)
         p.resize(W, y)
 
@@ -905,6 +1057,11 @@ class CustodiaWidget:
     def _download_scanned(self, ev):
         name = os.path.basename(ev.target) or "download"
         gone = ev.target and not os.path.exists(ev.target)
+        result = (history.THREATS if ev.threats else history.REMOVED if (not ev.ok and gone)
+                  else history.CLEAN if ev.ok else history.FAILED)
+        history.add("download", result, target=ev.target, threats=ev.threats,
+                    duration=ev.duration, text=ev.text)
+        self._history_changed()
         if ev.threats or (not ev.ok and gone):
             text = (f"Threat in download {name}" if ev.threats else
                     f"Download {name} was removed, probably quarantined by Defender")
@@ -1205,6 +1362,20 @@ class CustodiaWidget:
 
     def _scan_finished(self, ev):
         self.scan_btn.config(text="Quick scan")
+        if ev.cancelled:
+            result = history.CANCELLED
+        elif ev.scan == scanner.UPDATE:
+            result = history.UPDATED if ev.ok else history.FAILED
+        else:
+            result = (history.THREATS if ev.threats else
+                      history.CLEAN if ev.ok else history.FAILED)
+        history.add(ev.scan, result, target=ev.target, threats=ev.threats,
+                    duration=ev.duration, text=ev.text)
+        self._history_changed()
+        if ev.cancelled:
+            self.status.config(text=ev.text, fg=DIM)
+            self.security.refresh_now()
+            return
         if ev.scan != scanner.UPDATE:
             self.cfg["last_scan"] = {"time": dt.datetime.now().isoformat(timespec="seconds"),
                                      "result": ev.text, "ok": ev.ok, "threats": ev.threats}

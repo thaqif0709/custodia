@@ -57,6 +57,8 @@ class ScanEvent:
     scan: str = ""     # which operation: QUICK / FULL / CUSTOM / UPDATE
     target: str = ""   # path, for custom scans
     code: int = 0      # MpCmdRun exit code
+    duration: float = 0.0   # seconds the operation ran
+    cancelled: bool = False  # stopped with cancel()
 
 
 class DefenderScanner:
@@ -94,6 +96,7 @@ class DefenderScanner:
         self.current = kind
         self.started_at = time.time()
         self.target = path or ""
+        self._cancelled = False
         threading.Thread(target=self._run, args=(kind, args), daemon=True).start()
         return True
 
@@ -102,6 +105,7 @@ class DefenderScanner:
             proc = self._proc
         if proc is None:
             return
+        self._cancelled = True
         try:  # Ask Defender to stop the scan it is running for us, then end the client.
             subprocess.run([self.exe, "-Cancel"], timeout=15,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -116,6 +120,7 @@ class DefenderScanner:
     def _run(self, kind: str, args):
         threats = 0
         lines = []
+        started = time.time()
         try:
             proc = subprocess.Popen(
                 [self.exe] + args,
@@ -146,7 +151,10 @@ class DefenderScanner:
                 self._proc = None
 
         label = LABELS[kind]
-        if kind == UPDATE:
+        cancelled = getattr(self, "_cancelled", False) and code not in (0, 2)
+        if cancelled:
+            ok, msg = False, f"{label} cancelled"
+        elif kind == UPDATE:
             ok = code == 0
             msg = "Signatures up to date" if ok else f"{label} failed (code {code})"
         elif code == 0:
@@ -161,7 +169,8 @@ class DefenderScanner:
             msg = f"{label} failed (code {code}). {hint}".strip()
         self.current = None
         self.started_at = None
-        self.events.put(ScanEvent("done", msg, ok, threats, kind, self.target, code))
+        self.events.put(ScanEvent("done", msg, ok, threats, kind, self.target, code,
+                                  time.time() - started, cancelled))
 
 
 def open_windows_security() -> None:
