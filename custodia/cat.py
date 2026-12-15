@@ -42,6 +42,7 @@ CREAM = "#f8efe0"          # muzzle, chin, chest ruff, tail tip
 EAR_PINK = "#f3b4b6"
 EAR_SCALE = 0.62          # small, cute ears: short...
 EAR_SCALE_X = 1.12        # ...but wide and rounded
+BOW_SIZE = 0.72           # the bow, relative to its original size
 BOW_TILT = -20.0          # degrees: the bow sits tipped, left loop up
 NOSE = "#e8968f"
 NOSE_DK = "#c06f6b"
@@ -1169,7 +1170,7 @@ class Cat:
         head = sk["head"]
         roll = p["roll"] + self.shake * 9 * math.sin(now * 40 + 1)
         fx, fy = p["lx"] * 5.4, p["ly"] * 2.6 - 1.4
-        bow_local = (10.4 - p["lx"] * 2.0, 11.6)   # at the base of the front ear
+        bow_local = (9.6 - p["lx"] * 2.0, 11.0)   # at the base of the front ear
         bx_, by_ = _rotate([bow_local], roll)[0]
         bow_at = (head[0] + bx_, head[1] + by_)
 
@@ -1445,7 +1446,7 @@ class Cat:
         ft = now - self._flick_at
         if 0 <= ft < 0.22:
             flick = math.sin(math.pi * ft / 0.22)
-        for i, (bx, sgn) in enumerate(((-12.5, -1), (12.0, 1))):
+        for i, (bx, sgn) in enumerate(((-10.6, -1), (10.4, 1))):
             bx -= lx * 2.0
             wd = 7.0 * (1 - 0.2 * lx * sgn)
             back = p["ear"] * 48 + (16 * flick if i == self._flick_ear else 0.0)
@@ -1461,9 +1462,9 @@ class Cat:
             tuft = _rotate([(x * esx, y * es) for x, y in
                             ((-wd * 0.5, -1.0), (-sgn * 0.6, 5.6), (wd * 0.1, 0.6), (sgn * 1.9, 4.2),
                              (wd * 0.5, -1.0))], ang)
-            poly(place([(bx + x, 12.5 + y) for x, y in outer]), FUR, smooth=True)
-            poly(place([(bx + x, 12.5 + y) for x, y in inner]), EAR_PINK, outline="", smooth=True)
-            poly(place([(bx + x, 12.5 + y) for x, y in tuft]), FUR_HI, outline="")
+            poly(place([(bx + x, 11.0 + y) for x, y in outer]), FUR, smooth=True)
+            poly(place([(bx + x, 11.0 + y) for x, y in inner]), EAR_PINK, outline="", smooth=True)
+            poly(place([(bx + x, 11.0 + y) for x, y in tuft]), FUR_HI, outline="")
         fl = 1 + 0.04 * p["fluff"]
         poly(place([(x * fl, y * fl) for x, y in HEAD_SHAPE]), FUR)
         poly(place(HEAD_SHADE), FUR_SH, outline="")                # the one shadow tone
@@ -1547,7 +1548,7 @@ class Cat:
     def _draw_bow(poly, line, at, ang):
         """The pink satin bow on top of the head, next to one ear."""
         def place(pts):
-            return [(at[0] + x, at[1] + y) for x, y in _rotate(pts, ang + 10)]
+            return [(at[0] + x * BOW_SIZE, at[1] + y * BOW_SIZE) for x, y in _rotate(pts, ang + 10)]
         for sgn in (-1, 1):                                                  # ribbon tails
             poly(place([(sgn * 0.8, -0.8), (sgn * 3.4, -7.4), (sgn * 4.6, -5.8), (sgn * 6.0, -6.6),
                         (sgn * 3.2, -0.6)]), BOW_SH)

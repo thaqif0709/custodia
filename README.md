@@ -80,6 +80,14 @@ salutes, polishes her blade, practises swings, leans on her sword, fixes her bow
 things are quiet. She marches on patrol during scans, charges at threats, and lands on her feet
 when you drop her. Size, always-on-top and the grab-and-drop work the same for every character.
 
+The **mecha spider** is a gunmetal cyberpunk robot with neon strips and a cluster of glowing
+eyes. It roams the whole screen edge: along the taskbar, up the sides and upside down across
+the top, sometimes dropping on a silk thread, spinning a web in a corner, or jet-jumping to
+another edge. It sweeps a laser while scanning and fires a silk line to catch itself when you
+drop it.
+
+![mecha spider](docs/mecha-spider.png)
+
 Each character brings its own look for Custodia's windows: dark glass for the ostrich, soft
 pink glass for the knight kitten, and dark glass with neon edges for the mecha spider.
 
