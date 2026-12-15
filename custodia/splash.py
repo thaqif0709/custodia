@@ -708,14 +708,6 @@ class Painter:
             im.paste(body, (ox, oy + rise), body)
         im.paste(self.panel, (0, self.horizon))
 
-        # ---- viewfinder note in the top-left corner ----
-        if not full:                         # "SCANNING", with a blinking dot
-            cx, cy = 4 - ox, 4 - oy
-            if (f // 4) % 2 == 0:
-                for dx, dy in DOT:
-                    put((cx + dx, cy + 1 + dy), RGB["g"])
-            _text(put, cx + 5, cy, "SCANNING", RGB["g"])
-
         # ---- wordmark: the letters stamp in one after another ----
         for i, ch in enumerate(WORD):
             lt = t - (0.95 + i * 0.085)
