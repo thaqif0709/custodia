@@ -29,6 +29,9 @@ BAD = "#f25f5c"
 ACCENTS = {"CPU": "#4ea1ff", "RAM": "#b48cff", "GPU": "#3ecf8e", "NET": "#5ad1e6",
            "DISK": "#e6c15a"}
 HISTORY = 60
+# Widest text each compact-mode value can show (digits are equal width in UI fonts).
+COMPACT_WIDEST = {"CPU": "100% 100\u00B0", "RAM": "100%", "GPU": "100% 100\u00B0",
+                  "NET": "\u2193888.8 MB/s"}
 WIDTH = 248
 ALERT_COOLDOWN = 15 * 60
 
@@ -595,10 +598,17 @@ class CustodiaWidget:
         for key in ("CPU", "RAM", "GPU", "NET"):
             name = tk.Label(f, text=key, bg=PANEL, fg=ACCENTS[key], font=(FONT, 8, "bold"))
             name.pack(side="left")
-            val = tk.Label(f, text="--", bg=PANEL, fg=TEXT, font=(FONT, 9, "bold"))
-            val.pack(side="left", padx=(int(3 * s), int(9 * s)))
+            # Fixed-width slot sized for the widest text this value can show, so the
+            # bar never changes width as the numbers change.
+            vfont = tkfont.Font(font=(FONT, 9, "bold"))
+            slot = tk.Frame(f, bg=PANEL, height=vfont.metrics("linespace") + 2,
+                            width=vfont.measure(COMPACT_WIDEST[key]) + 2)
+            slot.pack_propagate(False)
+            slot.pack(side="left", padx=(int(3 * s), int(9 * s)))
+            val = tk.Label(slot, text="--", bg=PANEL, fg=TEXT, font=vfont, anchor="w", padx=0)
+            val.pack(fill="both", expand=True)
             self.c_values[key] = val
-            for w in (name, val):
+            for w in (name, val, slot):
                 w.bind("<ButtonPress-1>", self._drag_start)
                 w.bind("<B1-Motion>", self._drag_move)
                 w.bind("<ButtonRelease-1>", lambda e, n=key: self._drag_end(e, n))
