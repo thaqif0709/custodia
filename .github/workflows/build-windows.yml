@@ -3,6 +3,10 @@ name: Build Windows exe
 on:
   push:
     branches: ["**"]
+    paths:
+      - "custodia/**"
+      - "custodia_app.py"
+      - "requirements.txt"
   workflow_dispatch:
 
 permissions:
@@ -22,10 +26,6 @@ jobs:
         run: python -c "import custodia.widget, custodia.scanner, custodia.gpu; print(custodia.scanner.find_mpcmdrun())"
       - name: Build exe
         run: python -m PyInstaller --noconfirm --onefile --noconsole --name Custodia custodia_app.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Custodia-exe
-          path: dist/Custodia.exe
       - name: Publish to the "latest build" release
         uses: softprops/action-gh-release@v2
         with:
