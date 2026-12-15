@@ -40,7 +40,9 @@ FUR_DARK = "#a5835c"       # tabby marks
 FUR_FAR = "#c3a47d"
 CREAM = "#f8efe0"          # muzzle, chin, chest ruff, tail tip
 EAR_PINK = "#f3b4b6"
-EAR_SCALE = 0.62          # small, cute ears
+EAR_SCALE = 0.62          # small, cute ears: short...
+EAR_SCALE_X = 1.12        # ...but wide and rounded
+BOW_TILT = -20.0          # degrees: the bow sits tipped, left loop up
 NOSE = "#e8968f"
 NOSE_DK = "#c06f6b"
 BOW = "#f7b0c6"            # soft satin pink
@@ -1167,7 +1169,7 @@ class Cat:
         head = sk["head"]
         roll = p["roll"] + self.shake * 9 * math.sin(now * 40 + 1)
         fx, fy = p["lx"] * 5.4, p["ly"] * 2.6 - 1.4
-        bow_local = (11.0 - p["lx"] * 2.0, 13.6)   # at the base of the front ear
+        bow_local = (10.4 - p["lx"] * 2.0, 11.6)   # at the base of the front ear
         bx_, by_ = _rotate([bow_local], roll)[0]
         bow_at = (head[0] + bx_, head[1] + by_)
 
@@ -1291,7 +1293,7 @@ class Cat:
                 line([(bx1, by1), (bx1 + 3 * math.cos(a_), by1 + 3 * math.sin(a_))], SPARK, 1.2)
 
         self._draw_head(poly, line, head, roll, fx, fy, now)
-        self._draw_bow(poly, line, bow_at, roll + 12 * p["bowwig"])
+        self._draw_bow(poly, line, bow_at, roll + BOW_TILT + 12 * p["bowwig"])
         if far_front:
             arm(sf, fh, False, 2)
 
@@ -1447,16 +1449,16 @@ class Cat:
             bx -= lx * 2.0
             wd = 7.0 * (1 - 0.2 * lx * sgn)
             back = p["ear"] * 48 + (16 * flick if i == self._flick_ear else 0.0)
-            ang = -sgn * back * 0.9 - sgn * 16
+            ang = -sgn * back * 0.9 - sgn * 8
             # small, rounded kitten ears (scaled down from the base shape)
-            es = EAR_SCALE
-            outer = _rotate([(x * es, y * es) for x, y in
+            es, esx = EAR_SCALE, EAR_SCALE_X
+            outer = _rotate([(x * esx, y * es) for x, y in
                              ((-wd, -3.0), (-wd * 0.62, 7.0), (-wd * 0.2, 12.6), (sgn * 1.4, 13.6),
                               (wd * 0.3, 11.8), (wd * 0.62, 7.0), (wd, -3.0))], ang)
-            inner = _rotate([(x * es, y * es) for x, y in
+            inner = _rotate([(x * esx, y * es) for x, y in
                              ((-wd * 0.48, -1.0), (-wd * 0.1, 8.6), (sgn * 1.1, 9.6),
                               (wd * 0.3, 8.0), (wd * 0.48, -1.0))], ang)
-            tuft = _rotate([(x * es, y * es) for x, y in
+            tuft = _rotate([(x * esx, y * es) for x, y in
                             ((-wd * 0.5, -1.0), (-sgn * 0.6, 5.6), (wd * 0.1, 0.6), (sgn * 1.9, 4.2),
                              (wd * 0.5, -1.0))], ang)
             poly(place([(bx + x, 12.5 + y) for x, y in outer]), FUR, smooth=True)
