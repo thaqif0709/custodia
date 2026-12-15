@@ -99,10 +99,9 @@ pink glass for the knight kitten, and dark glass with neon edges for the mecha s
 
 ![Startup animation](docs/splash.gif)
 
-When Custodia starts, a frosted card in the middle of the screen plays a short animation while it
-loads: the shield traces itself, the camera lens opens, and the CPU, RAM, GPU, network and disk
-sensors lock on as they come online. It uses the colours of the chosen character and fades out
-once everything is ready. Turn it off with **⋯ → Startup animation**.
+When Custodia starts, a retro pixel-art card in the middle of the screen shows the ostrich in a
+close-up while it loads: the camera lens focuses, the title stamps in and the loading bar fills.
+It fades out once everything is ready. Turn it off with **⋯ → Startup animation**.
 
 ## Glass
 
