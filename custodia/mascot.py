@@ -20,7 +20,9 @@ import sys
 import time
 import tkinter as tk
 
-KEY = "#ff00fe"          # transparent colour (never used in the drawing itself)
+from custodia import macos
+
+KEY = macos.TRANSPARENT if macos.IS_MAC else "#ff00fe"  # see-through colour (never drawn with)
 OUT = "#16181d"
 FEATHER = "#2b2b30"
 FEATHER_HI = "#45454d"
@@ -55,7 +57,8 @@ LENS_IN = "#2d3646"
 SHADOW = "#0e1014"
 DUST = ("#a89c88", "#c8bfae")
 
-FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+FONT = ("Segoe UI" if sys.platform == "win32" else "Helvetica Neue" if sys.platform == "darwin"
+        else "DejaVu Sans")
 FPS_MS = 50
 CAM_SCALE = 1.3   # camera head size relative to the body
 DRAG_START = 5    # pixels the mouse must move with the button down before it's a drag
@@ -79,6 +82,10 @@ def work_area(root):
                 return r.left, r.top, r.right, r.bottom
         except Exception:
             pass
+    if sys.platform == "darwin":
+        area = macos.work_area()
+        if area:
+            return area
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 40
 
 
@@ -248,6 +255,8 @@ class Mascot:
         self.win.configure(bg=KEY)
         if sys.platform == "win32":
             self.win.attributes("-transparentcolor", KEY)
+        elif sys.platform == "darwin":
+            self.win.attributes("-transparent", True)
         self.c = tk.Canvas(self.win, width=self.W, height=self.H, bg=KEY,
                            highlightthickness=0, bd=0, cursor="hand2")
         self.c.pack()
@@ -255,6 +264,9 @@ class Mascot:
         self.c.bind("<B1-Motion>", self._on_motion)
         self.c.bind("<ButtonRelease-1>", self._on_release)
         self.c.bind("<Button-3>", app._show_menu)
+        if sys.platform == "darwin":
+            self.c.bind("<Button-2>", app._show_menu)
+        self.win.after(400, lambda: macos.float_everywhere(self.win))
         self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
         self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
 
@@ -503,15 +515,20 @@ class Mascot:
     def _button_lost(self, now):
         """Windows can swallow the button-up (e.g. a focus change mid-drag). Check the
         real button state so the ostrich is never left stuck to the cursor."""
-        if sys.platform != "win32":
+        if sys.platform == "darwin":
+            down = macos.mouse_button_down()
+            if down is None:
+                return False
+        elif sys.platform != "win32":
             return False
-        try:
-            import ctypes
-            u = ctypes.windll.user32
-            vk = 2 if u.GetSystemMetrics(23) else 1   # SM_SWAPBUTTON -> physical button
-            down = u.GetAsyncKeyState(vk) & 0x8000
-        except Exception:
-            return False
+        else:
+            try:
+                import ctypes
+                u = ctypes.windll.user32
+                vk = 2 if u.GetSystemMetrics(23) else 1   # SM_SWAPBUTTON -> physical button
+                down = u.GetAsyncKeyState(vk) & 0x8000
+            except Exception:
+                return False
         if down:
             self._lost_since = None
             return False

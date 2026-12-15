@@ -15,6 +15,10 @@ The backdrop refreshes about once a second, and ~20 times a second while the win
 dragged. Side effect: while glass is on, Custodia's windows don't appear in screenshots,
 recordings or screen sharing (that's what the capture exclusion does). Turn glass off and
 they appear normally and get a plain frosted-dark background.
+
+On macOS the window itself is see-through instead: the system's own blur (an
+NSVisualEffectView) sits behind Tk's content, the tint is drawn half-transparent on top of it,
+and the corners are cut by the image's alpha.
 """
 import math
 import sys
@@ -22,6 +26,8 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from typing import Callable, Optional
+
+from custodia import macos
 
 try:
     from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageTk
@@ -86,6 +92,10 @@ def round_corners(win, radius: int = CORNER_PX) -> None:
     Windows 10 ignores that request, so clip the window with a rounded region
     instead; it must be re-applied whenever the window changes size.
     """
+    if sys.platform == "darwin":
+        macos.make_transparent(win, *[c for c in win.winfo_children()
+                                      if isinstance(c, tk.Canvas)])
+        return
     if sys.platform != "win32":
         return
     try:
@@ -191,6 +201,57 @@ def frost(backdrop, w, h, s=1.0):
     return img
 
 
+def _dark_tint() -> bool:
+    return sum(TINT) < 384
+
+
+def canvas_bg() -> str:
+    """Colour behind the glass image (see-through on macOS)."""
+    return macos.TRANSPARENT if macos.IS_MAC else FALLBACK_BG
+
+
+_ROUND_CACHE = {}
+
+
+def rounded(img, r, k=4):
+    """img with its corners cut away (anti-aliased) through the alpha channel."""
+    w, h = img.size
+    key = (w, h, r)
+    m = _ROUND_CACHE.get(key)
+    if m is None:
+        m = Image.new("L", (w * k, h * k), 0)
+        ImageDraw.Draw(m).rounded_rectangle([0, 0, w * k - 1, h * k - 1], radius=max(1, r) * k,
+                                            fill=255)
+        m = m.resize((w, h), Image.LANCZOS)
+        if len(_ROUND_CACHE) > 8:
+            _ROUND_CACHE.clear()
+        _ROUND_CACHE[key] = m
+    img = img.convert("RGBA")
+    from PIL import ImageChops
+    img.putalpha(ImageChops.multiply(img.getchannel("A"), m))
+    return img
+
+
+def frost_over_blur(w, h, s=1.0):
+    """macOS: the tint, sheen and border drawn half-transparent over the system blur."""
+    img = Image.new("RGBA", (w, h), tuple(TINT) + (int(255 * min(0.92, TINT_ALPHA * 0.8)),))
+    over = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+    sheen_h = max(1, int(h * 0.45))
+    for i in range(sheen_h):
+        a = int(SHEEN * (1 - i / sheen_h) ** 2)
+        if a:
+            d.line([(0, i), (w, i)], fill=(255, 255, 255, a))
+    img.alpha_composite(over)
+    border, top = _border_masks(w, h, int(CORNER_PX * s))
+    if BORDER_GAIN != 1.0:
+        border = border.point(lambda v: min(255, int(v * BORDER_GAIN)))
+        top = top.point(lambda v: min(255, int(v * BORDER_GAIN)))
+    img.paste(Image.new("RGBA", (w, h), tuple(BORDER) + (255,)), (0, 0), border)
+    img.paste(Image.new("RGBA", (w, h), (255, 255, 255, 255)), (0, 0), top)
+    return img
+
+
 _BORDER_CACHE = {}
 
 
@@ -230,6 +291,8 @@ class Glass:
         self._last_move = 0.0
         self._pending = None
         self._alive = True
+        self.mac_blur = False
+        self._mac_tries = 0
         # The real top-level HWND exists once Tk has mapped the window.
         canvas.after(60, self.reapply)
         canvas.after(120, self._loop)
@@ -238,6 +301,12 @@ class Glass:
         """(Re)apply corner rounding and capture exclusion, e.g. after the window is re-shown."""
         round_corners(self.win, int(CORNER_PX * self.s))
         self._apply_exclusion()
+        if macos.IS_MAC:
+            self.cv.configure(bg=macos.TRANSPARENT)
+            if self.enabled and not self.mac_blur:
+                self.mac_blur = macos.add_blur(self.win, int(CORNER_PX * self.s), _dark_tint())
+            macos.show_blur(self.win, self.enabled)
+            self.refresh(force=True)
 
     def _apply_exclusion(self):
         self.can_capture = (TEST_CAPTURE is not None) or (
@@ -248,6 +317,10 @@ class Glass:
     def set_enabled(self, on: bool):
         self.enabled = bool(on)
         self._apply_exclusion()
+        if macos.IS_MAC:
+            if self.enabled and not self.mac_blur:
+                self.mac_blur = macos.add_blur(self.win, int(CORNER_PX * self.s), _dark_tint())
+            macos.show_blur(self.win, self.enabled)
         self.refresh(force=True)
 
     def refresh(self, force=False):
@@ -261,6 +334,20 @@ class Glass:
         except tk.TclError:
             return
         if w < 2 or h < 2:
+            return
+        if macos.IS_MAC:
+            see_through = self.enabled and self.mac_blur
+            key = (w, h, see_through, TINT, TINT_ALPHA, BORDER)
+            if not force and key == self._last_key:
+                return
+            self._last_key = key
+            if see_through:
+                macos.blur_style(self.win, _dark_tint())
+            img = frost_over_blur(w, h, self.s) if see_through else frost(None, w, h, self.s)
+            img = rounded(img, int(CORNER_PX * self.s))
+            self._photo = ImageTk.PhotoImage(img, master=self.cv)
+            self.cv.itemconfigure(self._item, image=self._photo)
+            self.cv.tag_lower(self._item)
             return
         shot = grab(x, y, w, h) if (self.enabled and self.can_capture) else None
         if shot is not None:
@@ -291,7 +378,11 @@ class Glass:
     def _loop(self):
         if not self._alive:
             return
-        self.refresh()
+        if not macos.IS_MAC:     # on the Mac the system blur is live; nothing to re-grab
+            self.refresh()
+        elif self.enabled and not self.mac_blur and self._mac_tries < 10:
+            self._mac_tries += 1     # the native window may not have existed yet
+            self.reapply()
         self.cv.after(REFRESH_MS, self._loop)
 
     def close(self):
@@ -422,7 +513,7 @@ class GlassPanel:
         self.win, self.s = win, s
         self.draggable = draggable
         self.on_moved, self.on_drag_end, self.on_menu = on_moved, on_drag_end, on_menu
-        self.cv = tk.Canvas(win, width=10, height=10, bg=FALLBACK_BG, highlightthickness=0, bd=0)
+        self.cv = tk.Canvas(win, width=10, height=10, bg=canvas_bg(), highlightthickness=0, bd=0)
         self.cv.pack()
         self.zones = {}          # name -> [bbox, on_click, hover list [(CText, normal, hover)]]
         self._hover = None
@@ -437,6 +528,8 @@ class GlassPanel:
         cv.bind("<Motion>", self._on_hover)
         cv.bind("<Leave>", lambda e: self._set_hover(None))
         cv.bind("<Button-3>", lambda e: on_menu(e) if on_menu else None)
+        if macos.IS_MAC:     # Tk 8.6 on macOS reports the right button as button 2
+            cv.bind("<Button-2>", lambda e: on_menu(e) if on_menu else None)
 
     # layout
     def set_layout(self, fn):

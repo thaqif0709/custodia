@@ -174,9 +174,39 @@ class DefenderScanner:
 
 
 def open_windows_security() -> None:
-    """Open Windows Security's protection history page (where quarantined items are)."""
+    """Open where quarantined items are: Windows Security's protection history, or on the Mac
+    Custodia's own Quarantine folder."""
     if sys.platform == "win32":
         try:
             os.startfile("windowsdefender://threat/")
         except OSError:
             pass
+    elif sys.platform == "darwin":
+        from custodia import clamav, macos
+        clamav.QUARANTINE.mkdir(parents=True, exist_ok=True)
+        macos.open_path(clamav.QUARANTINE)
+
+
+# Words for the user, so messages name the right engine and place on each system.
+if sys.platform == "darwin":
+    ENGINE = "ClamAV"
+    SECURITY_APP = "the Quarantine folder"
+    NOT_FOUND = ("ClamAV was not found.\n\nmacOS has no scanner other apps can use, so Custodia "
+                 "scans with ClamAV, the free open-source antivirus. Install it with Homebrew:\n\n"
+                 "    brew install clamav\n\nthen restart Custodia. It downloads the virus "
+                 "definitions itself the first time you scan.")
+    NOT_FOUND_SHORT = "ClamAV not installed - run: brew install clamav"
+    HANDLED = ("ClamAV moved the infected files to Custodia's Quarantine folder, which is "
+               "opening now. Delete them there, or move a file back if you trust it.")
+else:
+    ENGINE = "Microsoft Defender"
+    SECURITY_APP = "Windows Security"
+    NOT_FOUND = ("Microsoft Defender (MpCmdRun.exe) was not found.\n\n"
+                 "If you use another antivirus, Defender's scanner is switched off "
+                 "and you should scan with that product instead.")
+    NOT_FOUND_SHORT = "Microsoft Defender not found - scanning unavailable"
+    HANDLED = ("Microsoft Defender has handled the detected items according to your settings. "
+               "Open Windows Security \u2192 Protection history to review them.")
+
+if sys.platform == "darwin":
+    from custodia.clamav import ClamScanner as DefenderScanner  # noqa: E402,F811

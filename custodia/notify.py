@@ -1,4 +1,4 @@
-"""Windows toast notifications with no extra dependencies (via the WinRT API in PowerShell)."""
+"""Desktop notifications: Windows toasts with no extra dependencies (via the WinRT API in PowerShell)."""
 import base64
 import subprocess
 import sys
@@ -9,6 +9,10 @@ _APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powers
 
 
 def toast(title: str, body: str) -> None:
+    if sys.platform == "darwin":
+        from custodia import macos
+        macos.notify(title, body)
+        return
     if sys.platform != "win32":
         return
     xml = ("<toast><visual><binding template='ToastGeneric'>"

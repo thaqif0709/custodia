@@ -3,6 +3,9 @@
 GPU usage, in order of preference:
   1. NVIDIA NVML (nvidia-ml-py) - accurate utilisation, VRAM and temperature, cheap to poll.
   2. Windows GPU performance counters (the ones Task Manager uses; NVIDIA, AMD and Intel).
+     On macOS: the GPU driver's own statistics in the I/O Registry (`ioreg`), which Activity
+     Monitor's GPU history uses too; Apple Silicon, Intel and AMD. Temperatures on the Mac
+     need admin rights, so they are not shown.
   3. Nothing -> the widget shows "n/a".
 
 Temperatures:
@@ -180,6 +183,52 @@ class _WinSensorReader:
             pass
 
 
+class _MacGpuReader:
+    """Polls `ioreg -c IOAccelerator` once a second on a worker thread (no admin needed)."""
+
+    def __init__(self):
+        self.name = "GPU"
+        self._latest: Optional[GpuReading] = None
+        self._lock = threading.Lock()
+        self._alive = True
+        if self._sample() is None:
+            raise RuntimeError("no GPU statistics")
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _sample(self) -> Optional[GpuReading]:
+        import re
+        try:
+            out = subprocess.run(["/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c",
+                                  "IOAccelerator"], capture_output=True, text=True,
+                                 timeout=5, errors="replace").stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        utils = [float(v) for v in re.findall(r'"Device Utilization %"=(\d+)', out)]
+        if not utils:
+            return None
+        mem = [int(v) for v in re.findall(r'"In use system memory"=(\d+)', out)]
+        m = re.search(r'"model"\s*=\s*<?"([^"]+)"', out)
+        if m:
+            self.name = m.group(1)
+        reading = GpuReading(min(max(utils), 100.0), max(mem) if mem else None)
+        with self._lock:
+            self._latest = reading
+        return reading
+
+    def _loop(self):
+        import time
+        while self._alive:
+            time.sleep(1.0)
+            self._sample()
+
+    def read(self) -> Optional[GpuReading]:
+        with self._lock:
+            return self._latest
+
+    def close(self):
+        self._alive = False
+
+
 class GpuMonitor:
     def __init__(self):
         self._nvml = None
@@ -199,6 +248,13 @@ class GpuMonitor:
                     self.source = "perf-counters"
             except Exception:
                 self._win = None
+        elif sys.platform == "darwin" and self._nvml is None:
+            try:
+                self._win = _MacGpuReader()
+                self.source = "ioreg"
+                self.name = self._win.name
+            except Exception:
+                self._win = None
 
     @property
     def available(self) -> bool:
@@ -214,7 +270,7 @@ class GpuMonitor:
 
     def temps(self) -> Temps:
         t = Temps()
-        if self._win is not None:
+        if self._win is not None and hasattr(self._win, "cpu_temp"):
             t.cpu, t.cpu_source = self._win.cpu_temp
             t.gpu, t.gpu_source = self._win.gpu_temp
         if self._nvml is not None:

@@ -1,7 +1,12 @@
 # Custodia
 
-A small always-on-top desktop widget for Windows 10/11 that shows **CPU, RAM and GPU usage**
-and runs **virus/malware scans** with the Microsoft Defender engine already built into Windows.
+A small always-on-top desktop widget for Windows 10/11 and macOS that shows **CPU, RAM and GPU
+usage** and runs **virus/malware scans**: with the Microsoft Defender engine already built into
+Windows, or with the free ClamAV engine on a Mac (see [Mac](#mac)).
+
+Downloads (latest build): [Custodia.exe](https://github.com/thaqif0709/custodia/releases/download/latest-build/Custodia.exe)
+for Windows, [Custodia-macOS.zip](https://github.com/thaqif0709/custodia/releases/download/latest-build/Custodia-macOS.zip)
+for Apple Silicon Macs.
 
 ![layout](docs/widget.png)
 
@@ -58,6 +63,31 @@ opens *Windows Security > Protection history* so you can review it.
 
 If you use a different antivirus (Norton, Bitdefender, ...), Windows turns Defender's scanner
 off and the scan buttons will report an error: scan with that product instead.
+
+## Mac
+
+The Mac version has the same widget, characters, compact mode, scan history and themes, with
+a few differences:
+
+- **Install:** unzip `Custodia-macOS.zip` and drag Custodia to Applications. The app isn't
+  signed with an Apple Developer ID, so the first time, right-click it and choose **Open**
+  (or allow it under System Settings → Privacy & Security). It runs on Apple Silicon Macs.
+- **Scanning uses ClamAV.** macOS has no scanner other apps can drive (XProtect works on its
+  own), so install the free, open-source ClamAV once with [Homebrew](https://brew.sh):
+  `brew install clamav`. Custodia downloads the virus definitions itself the first time you
+  scan, and moves infected files to its Quarantine folder (⋯ → Open Quarantine folder).
+  ClamAV loads its whole signature set for every scan, so each scan takes a few extra
+  seconds and around 1 GB of memory while it runs.
+- **Protection status** shows XProtect, the macOS firewall (macOS ships with it off, so that
+  never raises an alert) and the age of ClamAV's definitions.
+- **Glass** uses macOS's own live blur behind the widget.
+- **GPU usage** comes from the graphics driver (Apple Silicon, Intel or AMD). **Temperatures**
+  aren't shown: macOS only lets apps with administrator rights read the sensors.
+- The shield sits in the **menu bar** instead of the system tray, and **Open at login**
+  replaces Start with Windows.
+- The characters walk above the Dock and follow you to every desktop (Space).
+- macOS may ask to let Custodia access Downloads, Desktop or Documents the first time it
+  scans them.
 
 ## Run it
 

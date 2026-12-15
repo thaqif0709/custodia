@@ -7,6 +7,7 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import itertools
 from collections import deque
 from tkinter import filedialog, messagebox
 
@@ -16,7 +17,7 @@ from custodia import __version__, config, history, notify, scanner, security, st
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
-from custodia import characters, glassui, themes
+from custodia import characters, glassui, macos, themes
 from custodia.processes import ProcessSampler, end_app
 
 BG = "#15171c"
@@ -43,7 +44,8 @@ COMPACT_WIDEST = {"CPU": "100% 100\u00B0", "RAM": "100%", "GPU": "100% 100\u00B0
 WIDTH = 248
 ALERT_COOLDOWN = 15 * 60
 
-FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+FONT = ("Segoe UI" if sys.platform == "win32" else "Helvetica Neue" if sys.platform == "darwin"
+        else "DejaVu Sans")
 F_TITLE = (FONT, 9, "bold")
 F_HINT = (FONT, 7)
 F_VALUE = (FONT, 11, "bold")
@@ -54,6 +56,9 @@ F_SMALL_B = (FONT, 8, "bold")
 F_ROW = (FONT, 9)
 F_ROW_B = (FONT, 9, "bold")
 F_COMPACT = (FONT, 9, "bold")
+
+
+_POPUP_IDS = itertools.count(1)
 
 
 def _enable_dpi_awareness():
@@ -242,6 +247,7 @@ class TopAppsPopup:
         self.apps = None
         s = self.s = app.s
         self.win = tk.Toplevel(app.root)
+        self.win.title(f"Custodia panel {next(_POPUP_IDS)}")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.configure(bg=BG)
@@ -395,6 +401,7 @@ class HistoryPopup:
         self.alive = True
         s = self.s = app.s
         self.win = tk.Toplevel(app.root)
+        self.win.title(f"Custodia panel {next(_POPUP_IDS)}")
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.configure(bg=BG)
@@ -515,8 +522,11 @@ class HistoryPopup:
 
     def clear(self):
         if messagebox.askyesno("Scan history", "Clear the scan history?\n\n"
-                               "This only clears Custodia's log; Windows Security keeps its own "
-                               "protection history.", parent=self.win):
+                               "This only clears Custodia's log; "
+                               + ("quarantined files stay in the Quarantine folder."
+                                  if sys.platform == "darwin" else
+                                  "Windows Security keeps its own protection history."),
+                               parent=self.win):
             history.clear()
             self.reload()
 
@@ -538,6 +548,7 @@ class CustodiaWidget:
         self.theme = None
         self._apply_theme(recolor=False)
         self.root = tk.Tk()
+        macos.setup_tk(self.root)
         self.root.title("Custodia")
         self.s = s = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
         self.root.configure(bg=BG)
@@ -573,7 +584,7 @@ class CustodiaWidget:
         self.threads = psutil.cpu_count(logical=True) or "?"
         self._proc_count = 0
         self.sys_drive = (os.environ.get("SystemDrive", "C:") + "\\") if sys.platform == "win32" \
-            else "/"
+            else macos.data_volume() if sys.platform == "darwin" else "/"
 
         # The whole UI is one canvas on a frosted-glass backdrop (see glassui.py).
         p = self.panel = GlassPanel(self.root, s, glass_on=bool(self.cfg.get("glass", True)),
@@ -700,7 +711,7 @@ class CustodiaWidget:
                       command=lambda: self._start_scan(scanner.UPDATE), state=state)
         m.add_command(label="Cancel running scan", command=self.scanner.cancel, state=state)
         m.add_command(label="Scan history\u2026", command=lambda: self._toggle_popup("history"))
-        win = "normal" if sys.platform == "win32" else "disabled"
+        win = "normal" if sys.platform in ("win32", "darwin") else "disabled"
         self.dl_var = tk.BooleanVar(value=bool(self.cfg.get("auto_scan_downloads", True)))
         m.add_checkbutton(label="Auto-scan downloads", variable=self.dl_var,
                           command=self._toggle_download_watch, state=state)
@@ -708,8 +719,8 @@ class CustodiaWidget:
                       state=state)
         m.add_command(label="Check protection now", command=lambda: self.security.refresh_now(),
                       state=win)
-        m.add_command(label="Open Windows Security", command=scanner.open_windows_security,
-                      state=win)
+        m.add_command(label="Open Quarantine folder" if sys.platform == "darwin" else
+                      "Open Windows Security", command=scanner.open_windows_security, state=win)
         m.add_separator()
         m.add_command(label="Top apps by CPU", command=lambda: self._toggle_popup("cpu"))
         m.add_command(label="Top apps by memory", command=lambda: self._toggle_popup("mem"))
@@ -753,7 +764,7 @@ class CustodiaWidget:
                                command=self._set_alpha)
         m.add_cascade(label="Opacity", menu=op)
         self.startup_var = tk.BooleanVar(value=startup.is_enabled())
-        m.add_checkbutton(label="Start with Windows", variable=self.startup_var,
+        m.add_checkbutton(label=startup.LABEL, variable=self.startup_var,
                           command=self._toggle_startup,
                           state="normal" if startup.supported() else "disabled")
         m.add_separator()
@@ -973,6 +984,8 @@ class CustodiaWidget:
         if not self._hint_shown:
             self._hint_shown = True
             notify.toast("Custodia is still running",
+                         "Click the shield icon in the menu bar to bring it back or quit."
+                         if sys.platform == "darwin" else
                          "Click the shield icon in the system tray to bring it back, "
                          "or right-click it to exit.")
 
@@ -1078,13 +1091,15 @@ class CustodiaWidget:
         self._history_changed()
         if ev.threats or (not ev.ok and gone):
             text = (f"Threat in download {name}" if ev.threats else
-                    f"Download {name} was removed, probably quarantined by Defender")
+                    f"Download {name} was removed, probably quarantined by {scanner.ENGINE}")
             self.status.config(text=text, fg=BAD)
             self.shield.config(fg=BAD)
             if self.mascot is not None:
                 self.mascot.alarm("Dangerous download!", 10)
-            notify.toast("Dangerous download blocked", f"{name}\nMicrosoft Defender has handled it. "
-                         "Open Windows Security \u2192 Protection history for details.")
+            notify.toast("Dangerous download blocked",
+                         f"{name}\n{scanner.ENGINE} has handled it. "
+                         + ("It is in Custodia's Quarantine folder." if sys.platform == "darwin"
+                            else "Open Windows Security \u2192 Protection history for details."))
             self.cfg["last_scan"] = {"time": dt.datetime.now().isoformat(timespec="seconds"),
                                      "result": text, "ok": False, "threats": max(ev.threats, 1)}
             config.save(self.cfg)
@@ -1165,9 +1180,10 @@ class CustodiaWidget:
     def _recolor(self, mapping):
         if self.popup is not None:
             self.popup.close()
-        self.root.configure(bg=BG)
+        if not macos.IS_MAC:     # on the Mac the window stays see-through
+            self.root.configure(bg=BG)
         cv = self.panel.cv
-        cv.configure(bg=glassui.FALLBACK_BG)
+        cv.configure(bg=glassui.canvas_bg())
         for item in cv.find_all():
             for opt in ("fill", "outline"):
                 try:
@@ -1264,7 +1280,7 @@ class CustodiaWidget:
         self._dialog(messagebox.showinfo, "About Custodia",
                      f"Custodia {__version__}\n\n"
                      f"GPU source: {self.gpu.source}\n"
-                     f"Scanner: {self.scanner.exe or 'Microsoft Defender not found'}\n"
+                     f"Scanner: {self.scanner.exe or scanner.ENGINE + ' not found'}\n"
                      f"Settings: {config.config_dir()}")
 
     def _dialog(self, fn, *args, **kw):
@@ -1343,8 +1359,8 @@ class CustodiaWidget:
         st = self.sec_status
         lbl = self.check_labels
         if st is None:
-            text = "Checking protection…" if sys.platform == "win32" else \
-                "Protection status needs Windows"
+            text = "Checking protection…" if sys.platform in ("win32", "darwin") else \
+                "Protection status needs Windows or macOS"
             lbl["av"].config(text=text, fg=DIM)
             lbl["fw"].config(text="")
             lbl["defs"].config(text="")
@@ -1356,7 +1372,7 @@ class CustodiaWidget:
             return (f"✓ {label}", GOOD) if ok else (f"✗ {label}", BAD)
 
         other = st.third_party_active
-        t, c = mark(st.av_ok, other if other else "Real-time")
+        t, c = mark(st.av_ok, other if other else st.av_label)
         lbl["av"].config(text=t[:28], fg=c)
         t, c = mark(st.firewall_ok, "Firewall")
         lbl["fw"].config(text=t, fg=c)
@@ -1364,7 +1380,7 @@ class CustodiaWidget:
             lbl["defs"].config(text="")
         else:
             age = "today" if st.sig_age_days == 0 else f"{st.sig_age_days}d old"
-            t, c = mark(st.defs_ok, f"Defs {age}")
+            t, c = mark(st.defs_ok, f"{st.defs_label} {age}")
             lbl["defs"].config(text=t, fg=c)
 
     # ---------- scanning ----------
@@ -1376,9 +1392,7 @@ class CustodiaWidget:
             other = self.sec_status.third_party_active if self.sec_status else None
             msg = (f"{other} is protecting this PC, so Windows has switched Microsoft "
                    f"Defender's scanner off. Run scans from {other} instead." if other else
-                   "Microsoft Defender (MpCmdRun.exe) was not found.\n\n"
-                   "If you use another antivirus, Defender's scanner is switched off "
-                   "and you should scan with that product instead.")
+                   scanner.NOT_FOUND)
             self._dialog(messagebox.showwarning, "Custodia", msg)
         else:
             self._start_scan(scanner.QUICK)
@@ -1386,7 +1400,8 @@ class CustodiaWidget:
     def _full_scan(self):
         if self._dialog(messagebox.askyesno, "Full scan",
                         "A full scan checks every file and can take an hour or more.\n"
-                        "You can keep using your PC meanwhile. Start it now?"):
+                        f"You can keep using your {'Mac' if macos.IS_MAC else 'PC'} meanwhile. "
+                        "Start it now?"):
             self._start_scan(scanner.FULL)
 
     def _scan_file(self):
@@ -1464,9 +1479,7 @@ class CustodiaWidget:
                 self.mascot.alarm("Threat found!", 10)
             notify.toast("Threats found", ev.text)
             self._dialog(messagebox.showwarning, "Custodia - threats found",
-                         f"{ev.text}\n\nMicrosoft Defender has handled the detected items "
-                         "according to your settings. Open Windows Security → "
-                         "Protection history to review them.")
+                         f"{ev.text}\n\n{scanner.HANDLED}")
             scanner.open_windows_security()
 
     def _refresh_security_idle(self, override=None, ok=None):
@@ -1476,7 +1489,7 @@ class CustodiaWidget:
             other = st.third_party_active if st else None
             self.shield.config(fg=BAD if problems else GOOD if other else WARN)
             self.status.config(text=f"Scans run in {other}" if other else
-                               "Microsoft Defender not found - scanning unavailable", fg=DIM)
+                               scanner.NOT_FOUND_SHORT, fg=DIM)
             return
         last = self.cfg.get("last_scan")
         if override is not None:
@@ -1583,6 +1596,12 @@ class CustodiaWidget:
                "nvml": "NVIDIA driver (accurate)"}
         cpu = src.get(t.cpu_source, "not available") if t else "checking\u2026"
         gpu = src.get(t.gpu_source, "not available") if t else "checking\u2026"
+        if macos.IS_MAC:
+            self._dialog(messagebox.showinfo, "Temperatures",
+                         "macOS only lets apps with administrator rights read the temperature "
+                         "sensors, so Custodia doesn't show temperatures on a Mac. Everything "
+                         "else (CPU, memory, GPU, network and disk) works as usual.")
+            return
         self._dialog(messagebox.showinfo, "Temperatures",
                      f"CPU temperature: {cpu}\nGPU temperature: {gpu}\n\n"
                      "Windows doesn't let ordinary apps read the CPU's temperature sensor. "
@@ -1623,11 +1642,18 @@ class CustodiaWidget:
         for part in psutil.disk_partitions(all=False):
             if "cdrom" in part.opts or not part.fstype:
                 continue
+            if macos.IS_MAC and (part.mountpoint == "/" or (
+                    part.mountpoint.startswith("/System/Volumes/")
+                    and part.mountpoint != self.sys_drive) or part.mountpoint.startswith("/private/")):
+                continue
             try:
                 u = psutil.disk_usage(part.mountpoint)
             except (OSError, PermissionError):
                 continue
             label = part.mountpoint.rstrip("\\") if sys.platform == "win32" else part.mountpoint
+            if macos.IS_MAC:
+                label = "Mac" if part.mountpoint == self.sys_drive else os.path.basename(
+                    part.mountpoint) or part.mountpoint
             if os.path.normcase(part.mountpoint) == os.path.normcase(self.sys_drive):
                 sys_pct = u.percent
                 sys_free_pct = 100.0 - u.percent
@@ -1643,7 +1669,8 @@ class CustodiaWidget:
         if sys_free_pct is not None and sys_free_pct < limit:
             self._alert("disk", f"Drive {drives[0][0]} is almost full",
                         f"Only {sys_free_pct:.0f}% ({_fmt_size(drives[0][1])}) free. "
-                        "Windows slows down and updates fail when it fills up.",
+                        f"{'macOS' if macos.IS_MAC else 'Windows'} slows down and updates fail "
+                        "when it fills up.",
                         cooldown=6 * 3600)
 
     def quit(self):

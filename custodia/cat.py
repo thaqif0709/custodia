@@ -28,6 +28,7 @@ import sys
 import time
 import tkinter as tk
 
+from custodia import macos
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, DUST, FONT, FPS_MS, GRAVITY, KEY,
                              SHADOW, TEXT, _circle, _ellipse, _lerp, _rect, _rotate, _smooth, _taper,
                              fullscreen_app_running, work_area)
@@ -211,6 +212,8 @@ class Cat:
         self.win.configure(bg=KEY)
         if sys.platform == "win32":
             self.win.attributes("-transparentcolor", KEY)
+        elif sys.platform == "darwin":
+            self.win.attributes("-transparent", True)
         self.c = tk.Canvas(self.win, width=self.W, height=self.H, bg=KEY,
                            highlightthickness=0, bd=0, cursor="hand2")
         self.c.pack()
@@ -218,6 +221,9 @@ class Cat:
         self.c.bind("<B1-Motion>", self._on_motion)
         self.c.bind("<ButtonRelease-1>", self._on_release)
         self.c.bind("<Button-3>", app._show_menu)
+        if sys.platform == "darwin":
+            self.c.bind("<Button-2>", app._show_menu)
+        self.win.after(400, lambda: macos.float_everywhere(self.win))
         self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
         self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
 
@@ -511,15 +517,20 @@ class Cat:
     def _button_lost(self, now):
         """Windows can swallow the button-up (e.g. a focus change mid-drag). Check the
         real button state so the kitten is never left stuck to the cursor."""
-        if sys.platform != "win32":
+        if sys.platform == "darwin":
+            down = macos.mouse_button_down()
+            if down is None:
+                return False
+        elif sys.platform != "win32":
             return False
-        try:
-            import ctypes
-            u = ctypes.windll.user32
-            vk = 2 if u.GetSystemMetrics(23) else 1   # SM_SWAPBUTTON -> physical button
-            down = u.GetAsyncKeyState(vk) & 0x8000
-        except Exception:
-            return False
+        else:
+            try:
+                import ctypes
+                u = ctypes.windll.user32
+                vk = 2 if u.GetSystemMetrics(23) else 1   # SM_SWAPBUTTON -> physical button
+                down = u.GetAsyncKeyState(vk) & 0x8000
+            except Exception:
+                return False
         if down:
             self._lost_since = None
             return False

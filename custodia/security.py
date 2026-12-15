@@ -1,4 +1,5 @@
-"""Windows protection status: Defender real-time protection, definition age, firewall,
+"""Protection status. On macOS: XProtect, the firewall and ClamAV's definitions (see
+fetch_mac). On Windows: Defender real-time protection, definition age, firewall,
 and any third-party antivirus registered with Windows Security Center.
 
 Read with one hidden PowerShell call every few minutes (it takes a second or two),
@@ -41,6 +42,9 @@ class SecurityStatus:
     firewall_known: bool = False
     other_av: List[Tuple[str, bool]] = field(default_factory=list)  # (name, enabled), non-Defender
     checked_at: float = 0.0
+    av_label: str = "Real-time"              # what the real-time check is called
+    defs_label: str = "Defs"
+    firewall_alerts: bool = True             # macOS ships with its firewall off: don't nag
 
     @property
     def third_party_active(self) -> Optional[str]:
@@ -72,7 +76,7 @@ class SecurityStatus:
         out = []
         if self.av_ok is False:
             out.append("Real-time virus protection is OFF")
-        if self.firewall_ok is False:
+        if self.firewall_ok is False and self.firewall_alerts:
             out.append("Firewall is OFF for: " + ", ".join(self.firewall_off))
         if self.defs_ok is False:
             out.append(f"Virus definitions are {self.sig_age_days} days old")
@@ -104,7 +108,35 @@ def parse(raw: str) -> SecurityStatus:
     return st
 
 
+def fetch_mac() -> SecurityStatus:
+    """XProtect (always on, built into macOS), the application firewall, and the age of
+    ClamAV's definitions when ClamAV is installed."""
+    import os
+    st = SecurityStatus(checked_at=time.time(), av_label="XProtect", defs_label="ClamAV defs",
+                        firewall_alerts=False)
+    st.realtime = os.path.isdir("/Library/Apple/System/Library/CoreServices/XProtect.bundle") \
+        or os.path.isdir("/System/Library/CoreServices/XProtect.bundle") or None
+    try:
+        out = subprocess.run(["/usr/libexec/ApplicationFirewall/socketfilterfw",
+                              "--getglobalstate"], capture_output=True, text=True, timeout=10,
+                             errors="replace").stdout.lower()
+        if "enabled" in out or "disabled" in out:
+            st.firewall_known = True
+            st.firewall_off = [] if "enabled" in out else ["macOS"]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        from custodia import clamav
+        if clamav.find("clamscan"):
+            st.sig_age_days = clamav.definitions_age_days()
+    except Exception:
+        pass
+    return st
+
+
 def fetch() -> Optional[SecurityStatus]:
+    if sys.platform == "darwin":
+        return fetch_mac()
     if sys.platform != "win32":
         return None
     try:
@@ -126,7 +158,7 @@ class SecurityMonitor:
         self._on_update = on_update
         self._wake = threading.Event()
         self.latest: Optional[SecurityStatus] = None
-        if sys.platform == "win32":
+        if sys.platform in ("win32", "darwin"):
             threading.Thread(target=self._loop, daemon=True).start()
 
     def refresh_now(self):

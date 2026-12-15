@@ -104,6 +104,9 @@ def open_file() -> None:
             os.startfile(str(p))
         except OSError:
             pass
+    elif sys.platform == "darwin":
+        from custodia import macos
+        macos.open_path(p)
 
 
 def describe(e: dict) -> str:

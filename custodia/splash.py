@@ -10,6 +10,7 @@ the lens irises open and focuses, the status light blinks, a glint sweeps the gl
 """
 
 import math
+import sys
 
 try:
     from PIL import Image, ImageChops
@@ -829,6 +830,8 @@ def run(cfg, tasks):
                 state["end"] = now
             outro = 0.0 if state["end"] is None else min(1.0, (now - state["end"]) / OUTRO)
             img = painter.render(t, ready, outro)
+            if sys.platform == "darwin":
+                img = glassui.rounded(img, int(glassui.CORNER_PX * s * 1.5))
             state["photo"] = ImageTk.PhotoImage(img)
             cv.itemconfigure(item, image=state["photo"])
             try:

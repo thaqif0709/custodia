@@ -1,0 +1,83 @@
+name: Build macOS app
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "custodia/**"
+      - "custodia_app.py"
+      - "requirements.txt"
+      - ".github/workflows/build-macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest          # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Smoke test imports
+        run: python -c "import pystray, AppKit, custodia.widget, custodia.tray, custodia.scanner, custodia.gpu, custodia.history, custodia.characters, custodia.splash, custodia.clamav, custodia.security as s; print(custodia.characters.available()); print(pystray.Icon, custodia.scanner.DefenderScanner, custodia.gpu.GpuMonitor().source, s.fetch())"
+      - name: Test ClamAV scanning (EICAR test file)
+        run: |
+          brew install clamav >/dev/null
+          python - <<'EOF'
+          import hashlib, pathlib, tempfile
+          from custodia import clamav, scanner
+          tmp = pathlib.Path(tempfile.mkdtemp())
+          e = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+          (tmp / "scan").mkdir(); (tmp / "db").mkdir()
+          (tmp / "scan" / "eicar.com").write_bytes(e)
+          (tmp / "db" / "test.hdb").write_text(f"{hashlib.md5(e).hexdigest()}:{len(e)}:Eicar-Test\n")
+          clamav.DB_DIR, clamav.QUARANTINE = tmp / "db", tmp / "q"
+          clamav.has_definitions = lambda: True
+          s = scanner.DefenderScanner()
+          print("clamscan:", s.exe, "freshclam:", s.freshclam)
+          assert s.start(scanner.CUSTOM, str(tmp / "scan"))
+          while (ev := s.events.get(timeout=300)).kind != "done":
+              pass
+          print(ev)
+          assert ev.threats == 1 and (tmp / "q" / "eicar.com").exists(), "EICAR not caught"
+          EOF
+      - name: Build app
+        run: |
+          python -m PyInstaller --noconfirm --windowed --name Custodia \
+            --osx-bundle-identifier app.custodia.widget \
+            --hidden-import pystray._darwin --collect-submodules custodia custodia_app.py
+          # A menu-bar app: no Dock icon.
+          plutil -insert LSUIElement -bool true dist/Custodia.app/Contents/Info.plist
+          codesign --force --deep -s - dist/Custodia.app
+          ditto -c -k --keepParent dist/Custodia.app dist/Custodia-macOS.zip
+      - name: Launch the app and take screenshots
+        run: |
+          mkdir -p shots
+          open dist/Custodia.app
+          sleep 1.5; screencapture -x shots/mac-1-splash.png
+          sleep 9;   screencapture -x shots/mac-2-running.png
+          sleep 4;   screencapture -x shots/mac-3-later.png
+          pgrep -fl Custodia || (echo "Custodia is not running" && exit 1)
+          pkill -f Custodia.app || true
+      - name: Publish screenshots (test only)
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mac-test-shots
+          name: macOS test screenshots
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: shots/*.png
+      - name: Publish to the "latest build" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: Custodia latest build
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: dist/Custodia-macOS.zip

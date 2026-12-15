@@ -5,6 +5,7 @@ The icon is a little shield-and-lens drawn with Pillow, tinted by protection sta
 right-click gives a short menu. pystray runs its own thread, so every action is handed
 back to the Tk thread through app.ui().
 """
+import sys
 from typing import Optional
 
 STATUS_COLORS = {"good": (62, 207, 142), "bad": (242, 95, 92), "busy": (78, 161, 255),
@@ -41,9 +42,11 @@ class TrayIcon:
                  checked=lambda i: bool(app.cfg.get("mascot", True))),
             pystray.Menu.SEPARATOR,
             item("Quick scan", lambda: app.ui(app.quick_scan_from_tray)),
-            item("Open Windows Security", lambda: app.ui(app.open_security)),
+            item("Open Quarantine folder" if sys.platform == "darwin" else "Open Windows Security",
+                 lambda: app.ui(app.open_security)),
             pystray.Menu.SEPARATOR,
-            item("Exit Custodia", lambda: app.ui(app.quit)),
+            item("Quit Custodia" if sys.platform == "darwin" else "Exit Custodia",
+                 lambda: app.ui(app.quit)),
         )
         self.icon = pystray.Icon("Custodia", _make_image(self._status), "Custodia", menu)
         self.icon.run_detached()
@@ -64,6 +67,13 @@ class TrayIcon:
 
     def stop(self):
         import threading
+        if sys.platform == "darwin":
+            # pystray's stop() would stop the shared app loop; the process ends anyway.
+            try:
+                self.icon.visible = False
+            except Exception:
+                pass
+            return
 
         def _stop():
             try:

@@ -34,6 +34,8 @@ def config_dir() -> Path:
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home()))
         return base / "Custodia"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Custodia"
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "custodia"
 
 
