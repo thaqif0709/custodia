@@ -48,6 +48,13 @@ jobs:
           print(ev)
           assert ev.threats == 1 and (tmp / "q" / "eicar.com").exists(), "EICAR not caught"
           EOF
+      - name: Splash on its own (shows any error)
+        run: |
+          python -c "
+          import time
+          from custodia import splash
+          t = time.time(); r = splash.run({}, {'wait': lambda: time.sleep(1.0)})
+          print('splash ran', round(time.time() - t, 2), 's', r)"
       - name: Build app
         run: |
           python -m PyInstaller --noconfirm --windowed --name Custodia \
@@ -78,6 +85,7 @@ jobs:
           python -c "
           import json, pathlib
           p = pathlib.Path.home() / 'Library/Application Support/Custodia/config.json'
+          p.parent.mkdir(parents=True, exist_ok=True)
           c = json.loads(p.read_text()) if p.exists() else {}
           c.update(character='cat', splash=False); p.write_text(json.dumps(c))"
           open dist/Custodia.app

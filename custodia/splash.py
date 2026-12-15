@@ -847,7 +847,9 @@ def run(cfg, tasks):
         root.after(1, frame)
         root.mainloop()
     except Exception:
-        pass
+        if sys.stderr is not None:          # no console in the packaged app
+            import traceback
+            traceback.print_exc()
     finally:
         if root is not None:
             try:
