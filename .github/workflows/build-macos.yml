@@ -207,8 +207,13 @@ jobs:
           test ! -e "$HOME/dl-watch/invoice.com" || (echo "the threat was not quarantined"; exit 1)
       - name: Test an update check from inside the built app (certificates)
         run: |
-          dist/Custodia.app/Contents/MacOS/Custodia --check-updates; code=$?
-          cat "$HOME/Library/Application Support/Custodia/update-check.txt"; exit $code
+          # a shared runner can hit GitHub's rate limit now and then: try a few times
+          for i in 1 2 3; do
+            code=0; dist/Custodia.app/Contents/MacOS/Custodia --check-updates || code=$?
+            cat "$HOME/Library/Application Support/Custodia/update-check.txt"; echo
+            [ $code -eq 0 ] && break; sleep 20
+          done
+          exit $code
       - name: Test installing an update (swap and restart)
         run: |
           mkdir -p upd && ditto -x -k dist/Custodia-macOS.zip upd
