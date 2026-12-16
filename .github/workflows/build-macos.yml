@@ -175,6 +175,7 @@ jobs:
           test ! -e upd/Custodia.app.old || (echo "the old copy was left behind"; exit 1)
           pgrep -fl "upd/Custodia.app" || (echo "the updated Custodia did not start"; exit 1)
           pkill -f Custodia.app || true
+      - name: Point the installer at the test builds
         run: sed 's#releases/latest/download#releases/download/latest-build#' install-mac.sh > dist/install-mac.sh
       - name: Publish to the "latest build" release
         uses: softprops/action-gh-release@v2

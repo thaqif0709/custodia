@@ -49,6 +49,7 @@ jobs:
           if (-not $p) { throw "the updated Custodia did not start" }
           $p | Format-Table Id, Path
           Get-Process Custodia -ErrorAction SilentlyContinue | Stop-Process -Force
+      - name: Publish to the "latest build" release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-build
