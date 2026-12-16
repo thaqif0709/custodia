@@ -831,10 +831,13 @@ def run(cfg, tasks):
         root.update_idletasks()
         if mac:
             root.lift()
-        if not mac:          # on macOS a see-through first window never appears
-            glassui.round_corners(root, int(glassui.CORNER_PX * s * 1.5))
+        radius = int(glassui.CORNER_PX * s * 1.5)
+        if not mac:
+            glassui.round_corners(root, radius)
 
-        state = {"photo": photo, "t0": time.perf_counter(), "end": None}
+        # A see-through window that is made see-through before macOS first shows it never
+        # appears, so on the Mac the corners are cut once the card is on screen.
+        state = {"photo": photo, "t0": time.perf_counter(), "end": None, "round": not mac}
 
         def frame():
             now = time.perf_counter()
@@ -844,6 +847,11 @@ def run(cfg, tasks):
                 state["end"] = now
             outro = 0.0 if state["end"] is None else min(1.0, (now - state["end"]) / OUTRO)
             img = painter.render(t, ready, outro)
+            if not state["round"] and t > 0.2 and root.winfo_viewable():
+                glassui.round_corners(root, radius)
+                state["round"] = True
+            if mac and state["round"]:
+                img = glassui.rounded(img, radius)
             state["photo"] = ImageTk.PhotoImage(img)
             cv.itemconfigure(item, image=state["photo"])
             try:

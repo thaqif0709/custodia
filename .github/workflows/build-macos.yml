@@ -95,6 +95,15 @@ jobs:
           c.update(character='cat', splash=False); p.write_text(json.dumps(c))"
           open dist/Custodia.app
           sleep 8; screencapture -x shots/mac-3-kitten.png
+          # full screen: another app covers the whole screen -> the kitten should hide
+          python -c "
+          import tkinter as tk
+          r = tk.Tk(); r.configure(bg='#30343c'); r.attributes('-fullscreen', True)
+          tk.Label(r, text='A full-screen app', fg='white', bg='#30343c', font=('Helvetica', 40)).pack(expand=True)
+          r.after(9000, r.destroy); r.mainloop()" &
+          sleep 4; python -c "from custodia import macos; print('full screen detected:', macos.fullscreen_app_running())"
+          sleep 1; screencapture -x shots/mac-4-fullscreen.png
+          wait; sleep 4; screencapture -x shots/mac-5-after-fullscreen.png
           pkill -f Custodia.app || true
       - name: Publish screenshots (test only)
         if: always()

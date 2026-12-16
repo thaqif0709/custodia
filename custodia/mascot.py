@@ -91,6 +91,8 @@ def work_area(root):
 
 def fullscreen_app_running() -> bool:
     """True while a game, video or presentation is full screen (then we hide)."""
+    if sys.platform == "darwin":
+        return macos.fullscreen_app_running()
     if sys.platform != "win32":
         return False
     try:

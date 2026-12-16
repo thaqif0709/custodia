@@ -53,7 +53,7 @@ def _ns_window(title):
 
 
 def float_everywhere(win, shadow=False) -> None:
-    """Keep a character on every desktop (Space) and beside full-screen apps, without the
+    """Keep a character on every desktop (Space), but not over full-screen apps, without the
     drop shadow macOS gives borderless windows. Call once the window is on screen."""
     if AppKit is None:
         return
@@ -61,8 +61,9 @@ def float_everywhere(win, shadow=False) -> None:
         nsw = _ns_window(win.title())
         if nsw is None:
             return
-        # canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary
-        nsw.setCollectionBehavior_(1 | 16 | 64 | 256)
+        # canJoinAllSpaces | stationary | ignoresCycle (not fullScreenAuxiliary: a full-screen
+        # app's own Space stays clear of characters)
+        nsw.setCollectionBehavior_(1 | 16 | 64)
         nsw.setHasShadow_(bool(shadow))
     except Exception:
         pass
@@ -177,3 +178,33 @@ def show_blur(win, on=True) -> None:
             ev.setHidden_(not on)
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------- full-screen apps
+def fullscreen_app_running() -> bool:
+    """True while another app covers a whole screen, menu bar included: a game, a video
+    or a presentation. Window sizes need no screen-recording permission."""
+    if AppKit is None:
+        return False
+    try:
+        import Quartz
+        sizes = set()
+        for sc in AppKit.NSScreen.screens():
+            f = sc.frame()
+            sizes.add((int(round(f.size.width)), int(round(f.size.height))))
+        me = os.getpid()
+        wins = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+            Quartz.kCGNullWindowID) or []
+        for w in wins:
+            if w.get("kCGWindowLayer", 1) != 0 or w.get("kCGWindowOwnerPID") == me:
+                continue
+            if float(w.get("kCGWindowAlpha", 1.0)) < 0.05:
+                continue
+            b = w.get("kCGWindowBounds") or {}
+            size = (int(round(b.get("Width", 0))), int(round(b.get("Height", 0))))
+            if size in sizes:
+                return True
+    except Exception:
+        pass
+    return False
