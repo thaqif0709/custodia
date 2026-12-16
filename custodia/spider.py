@@ -73,7 +73,7 @@ IDLES = ("look", "look", "clean", "sweep", "pulse", "rear", "hop", "antenna", "v
 BH = 19.0                  # height of the body centre (the waist) above the surface
 CHORD = 30.0               # the body rides on a chord this far either side: rounds corners
 #        hip (body-local)  femur tibia rest-x  knee winding
-LEG = (((10.0, -5.5), 27.0, 40.0, 49.0, 1),
+LEG = (((10.0, -5.5), 37.0, 31.0, 63.0, 1),   # long femur: the knee clears the head
        ((4.5, -6.5), 24.0, 35.0, 27.0, 1),
        ((-1.0, -6.5), 24.0, 35.0, -19.0, -1),
        ((-6.5, -5.5), 28.0, 42.0, -46.0, -1))
@@ -1467,11 +1467,11 @@ class Spider:
                     fy = _lerp(fy, 30 + 7 * math.sin(now * 2.4 + sg * 1.3) + sg * 5, rear)
                 if clean:                            # rubbing the two front feet together
                     f = now * 13
-                    fx = _lerp(fx, 33.5 + 1.8 * math.sin(f) * sg, clean)
+                    fx = _lerp(fx, 41.0 + 1.8 * math.sin(f) * sg, clean)
                     fy = _lerp(fy, 10.5 + 2.6 * math.cos(f) * sg, clean)
                 if web:                              # weaving
                     f = now * 8 + (0 if side > 0 else math.pi)
-                    fx = _lerp(fx, 38 + 5 * math.sin(f), web)
+                    fx = _lerp(fx, 42 + 5 * math.sin(f), web)
                     fy = _lerp(fy, 9 + 7 * max(0.0, math.cos(f)), web)
             elif pair == 1 and rear:
                 fx = _lerp(fx, 36 + 2 * math.sin(now * 2.7 + side), rear * 0.8)
