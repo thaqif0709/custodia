@@ -847,9 +847,12 @@ def run(cfg, tasks):
         root.after(1, frame)
         root.mainloop()
     except Exception:
-        if sys.stderr is not None:          # no console in the packaged app
-            import traceback
-            traceback.print_exc()
+        import traceback
+        try:                                # the packaged app has no console: keep a note
+            from custodia import config
+            (config.config_dir() / "splash-error.log").write_text(traceback.format_exc())
+        except Exception:
+            pass
     finally:
         if root is not None:
             try:

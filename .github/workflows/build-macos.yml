@@ -50,11 +50,14 @@ jobs:
           EOF
       - name: Splash on its own (shows any error)
         run: |
+          mkdir -p shots
           python -c "
           import time
           from custodia import splash
           t = time.time(); r = splash.run({}, {'wait': lambda: time.sleep(1.0)})
-          print('splash ran', round(time.time() - t, 2), 's', r)"
+          print('splash ran', round(time.time() - t, 2), 's', r)" &
+          sleep 1.6; screencapture -x shots/mac-1-splash-source.png
+          wait
       - name: Build app
         run: |
           python -m PyInstaller --noconfirm --windowed --name Custodia \
@@ -81,6 +84,7 @@ jobs:
           sleep 8; screencapture -x shots/mac-2-running.png
           pgrep -fl Custodia || (echo "Custodia is not running" && exit 1)
           pkill -f Custodia.app || true; sleep 2
+          cat ~/"Library/Application Support/Custodia/splash-error.log" || echo "no splash error"
           # second run: the knight kitten and its pink theme
           python -c "
           import json, pathlib
