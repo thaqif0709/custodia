@@ -1094,9 +1094,13 @@ class Spider:
                     self.thread.deiconify()
                     if macos.IS_MAC:   # Tk's -topmost doesn't hold on the Mac: set the level
                         self.thread.after(60, lambda t=self.thread: macos.float_everywhere(
-                            t, topmost=self.topmost))
+                            t, topmost=self.topmost, below=self.win))
                     self.thread.lower(self.win)
                 self._thread_geom = geom
+            if macos.IS_MAC and not self.topmost and now - getattr(self, "_thread_order_t", 0) > 0.5:
+                # the spider can come forward (a click); keep its thread right behind it
+                self._thread_order_t = now
+                macos.order_below(self.thread, self.win)
         except tk.TclError:
             pass
 
@@ -1169,7 +1173,8 @@ class Spider:
             self._web_c = tk.Canvas(self.web, width=size, height=size, bg=KEY,
                                     highlightthickness=0, bd=0)
             self._web_c.pack()
-            self.web.after(300, lambda w=self.web: macos.float_everywhere(w, topmost=self.topmost))
+            self.web.after(300, lambda w=self.web: macos.float_everywhere(
+                w, topmost=self.topmost, below=self.win))
             self.web.lower(self.win)
             if self.hidden:
                 self.web.withdraw()

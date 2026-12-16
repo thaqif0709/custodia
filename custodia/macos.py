@@ -99,7 +99,20 @@ def _ns_window(title):
     return None
 
 
-def float_everywhere(win, shadow=False, topmost=None) -> None:
+def order_below(win, ref) -> None:
+    """Put win directly behind ref (same level), e.g. the spider's thread behind the spider."""
+    if AppKit is None:
+        return
+    try:
+        nsw, other = _ns_window(win.title()), _ns_window(ref.title())
+        if nsw is not None and other is not None:
+            nsw.setLevel_(other.level())
+            nsw.orderWindow_relativeTo_(-1, other.windowNumber())    # NSWindowBelow
+    except Exception:
+        pass
+
+
+def float_everywhere(win, shadow=False, topmost=None, below=None) -> None:
     """Keep a character on every desktop (Space), but not over full-screen apps, without the
     drop shadow macOS gives borderless windows. Call once the window is on screen.
     topmost True/False sets the window's level directly: Tk's -topmost doesn't reliably
@@ -117,7 +130,9 @@ def float_everywhere(win, shadow=False, topmost=None) -> None:
         if topmost is not None:
             nsw.setHidesOnDeactivate_(False)
             nsw.setLevel_(3 if topmost else 0)      # NSFloatingWindowLevel / NSNormalWindowLevel
-            if not topmost:
+            if below is not None:
+                order_below(win, below)
+            elif not topmost:
                 nsw.orderBack_(None)
     except Exception:
         pass

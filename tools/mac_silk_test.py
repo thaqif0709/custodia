@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from custodia import config, widget  # noqa: E402
 
 cfg = config.load()
-cfg.update(character="spider", splash=False, mascot=True, mascot_topmost=True)
+TOP = "--not-on-top" not in sys.argv
+cfg.update(character="spider", splash=False, mascot=True, mascot_topmost=TOP)
 app = widget.CustodiaWidget(cfg)
 m = app.mascot
 
@@ -21,6 +22,8 @@ def hang():
 
 def other_app():
     subprocess.run(["open", "-a", "Preview", "backdrop.png"])
+    if not TOP:     # like clicking the spider: it comes in front of Preview again
+        app.root.after(1200, lambda: m.win.lift())
 
 
 def report():
@@ -31,12 +34,19 @@ def report():
               dict(w["kCGWindowBounds"])) for w in wins]
     for o in order[:12]:
         print(o)
-    subprocess.run(["screencapture", "-x", "shots/mac-7-silk.png"])
+    subprocess.run(["screencapture", "-x", f"shots/mac-7-silk-{'top' if TOP else 'normal'}.png"])
     silk = [o for o in order if o[1] == "Custodia spider silk"]
     spider = [o for o in order if o[1] and o[1].startswith("Custodia spider") and o not in silk]
-    ok = bool(silk) and silk[0][2] == 3 and spider and spider[0][2] == 3
-    preview = next((i for i, o in enumerate(order) if o[0] == "Preview"), 999)
-    ok = ok and order.index(silk[0]) < preview
+    level = 3 if TOP else 0
+    ok = bool(silk) and bool(spider) and silk[0][2] == level and spider[0][2] == level
+    if ok:
+        # the thread sits right behind the spider: nothing of another app between them
+        i, j = order.index(spider[0]), order.index(silk[0])
+        between = [o for o in order[i + 1:j] if o[0] != "Custodia"]
+        ok = i < j and not between
+    if ok and TOP:
+        preview = next((i for i, o in enumerate(order) if o[0] == "Preview"), 999)
+        ok = order.index(silk[0]) < preview
     print("RESULT", "ok" if ok else "FAIL", json.dumps({"silk": silk, "spider": spider}))
     app.quit()
     sys.exit(0 if ok else 1)
