@@ -652,7 +652,8 @@ class Cat:
 
         if now >= self._next_fs_check:
             self._next_fs_check = now + 2.0
-            busy = fullscreen_app_running()
+            busy = fullscreen_app_running(((self.left + self.right) / 2,
+                                           (self.top + self.bottom) / 2))
             if busy and not self.hidden:
                 if self.mode == "held":
                     self._press, self.dragging = None, False

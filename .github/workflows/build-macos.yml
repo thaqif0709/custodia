@@ -81,6 +81,7 @@ jobs:
                         fill=((i * 67) % 255, (90 + i * 40) % 255, (200 - i * 13) % 255))
           im.save('backdrop.png')"
           open -a Preview backdrop.png; sleep 3
+          (python tools/mac_alpha_test.py &) ; sleep 1.8; screencapture -x shots/mac-alpha.png; sleep 1.5
           CUSTODIA_DEBUG=1 dist/Custodia.app/Contents/MacOS/Custodia > app.log 2>&1 &
           for i in 1 2 3 4 5 6; do sleep 0.7; screencapture -x shots/mac-0-start-$i.png; done
           sleep 8; screencapture -x shots/mac-2-running.png

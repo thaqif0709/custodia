@@ -203,17 +203,26 @@ def show_blur(win, on=True) -> None:
 
 
 # ---------------------------------------------------------------- full-screen apps
-def fullscreen_app_running() -> bool:
+def fullscreen_app_running(point=None) -> bool:
     """True while another app covers a whole screen, menu bar included: a game, a video
-    or a presentation. Window sizes need no screen-recording permission."""
+    or a presentation. With point (x, y in Tk screen coordinates), only the display that
+    holds the point counts. Window sizes need no screen-recording permission."""
     if AppKit is None:
         return False
     try:
         import Quartz
-        sizes = set()
-        for sc in AppKit.NSScreen.screens():
+        screens = AppKit.NSScreen.screens()
+        h0 = screens[0].frame().size.height
+        rects = []                                   # (x, y, w, h), top-left origin
+        for sc in screens:
             f = sc.frame()
-            sizes.add((int(round(f.size.width)), int(round(f.size.height))))
+            r = (int(round(f.origin.x)), int(round(h0 - f.origin.y - f.size.height)),
+                 int(round(f.size.width)), int(round(f.size.height)))
+            if point is None or (r[0] <= point[0] < r[0] + r[2] and
+                                 r[1] <= point[1] < r[1] + r[3]):
+                rects.append(r)
+        if not rects:
+            return False
         me = os.getpid()
         wins = Quartz.CGWindowListCopyWindowInfo(
             Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
@@ -224,8 +233,9 @@ def fullscreen_app_running() -> bool:
             if float(w.get("kCGWindowAlpha", 1.0)) < 0.05:
                 continue
             b = w.get("kCGWindowBounds") or {}
-            size = (int(round(b.get("Width", 0))), int(round(b.get("Height", 0))))
-            if size in sizes:
+            wr = (int(round(b.get("X", 0))), int(round(b.get("Y", 0))),
+                  int(round(b.get("Width", 0))), int(round(b.get("Height", 0))))
+            if any(all(abs(wr[i] - r[i]) <= 1 for i in range(4)) for r in rects):
                 return True
     except Exception:
         pass

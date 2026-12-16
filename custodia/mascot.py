@@ -182,17 +182,32 @@ class Hover:
             return False
 
 
-def fullscreen_app_running() -> bool:
-    """True while a game, video or presentation is full screen (then we hide)."""
+def fullscreen_app_running(point=None) -> bool:
+    """True while a game, video or presentation is full screen (then we hide). With point
+    (screen x, y), only a full-screen app on the display holding that point counts."""
     if sys.platform == "darwin":
-        return macos.fullscreen_app_running()
+        return macos.fullscreen_app_running(point)
     if sys.platform != "win32":
         return False
     try:
         import ctypes
+        from ctypes import wintypes
         state = ctypes.c_int(0)
         ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
-        return state.value in (2, 3, 4)  # busy (fullscreen), D3D fullscreen, presentation
+        if state.value not in (2, 3, 4):  # busy (fullscreen), D3D fullscreen, presentation
+            return False
+        if point is None:
+            return True
+        user32 = ctypes.windll.user32
+        user32.MonitorFromPoint.restype = wintypes.HANDLE
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return True
+        mine = user32.MonitorFromPoint(wintypes.POINT(int(point[0]), int(point[1])), 2)
+        return user32.MonitorFromWindow(fg, 2) == mine
     except Exception:
         return False
 
@@ -749,7 +764,8 @@ class Mascot:
 
         if now >= self._next_fs_check:
             self._next_fs_check = now + 2.0
-            busy = fullscreen_app_running()
+            busy = fullscreen_app_running(((self.left + self.right) / 2,
+                                           (self.top + self.bottom) / 2))
             if busy and not self.hidden:
                 if self.mode == "held":
                     self._press, self.dragging = None, False
