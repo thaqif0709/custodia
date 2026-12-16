@@ -33,6 +33,12 @@ jobs:
         run: python tools/stamp_build.py testing ${{ github.sha }}
       - name: Build exe
         run: python -m PyInstaller --noconfirm --onefile --noconsole --name Custodia --icon build/icons/Custodia.ico --hidden-import pystray._win32 --collect-submodules custodia custodia_app.py
+      - name: Test an update check from inside the built exe (certificates)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/Custodia.exe -ArgumentList "--check-updates" -Wait -PassThru
+          Get-Content "$env:APPDATA/Custodia/update-check.txt"
+          if ($p.ExitCode -ne 0) { throw "update check failed" }
       - name: Test installing an update (swap and restart)
         shell: pwsh
         run: |

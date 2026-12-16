@@ -2313,6 +2313,18 @@ class CustodiaWidget:
 
 
 def main():
+    if "--check-updates" in sys.argv:     # used by the builds' tests: one check, then exit
+        try:
+            found = updater.check(updater.STABLE)
+            out = f"update check ok ({updater.describe()}): {found}"
+        except Exception as ex:
+            out = f"update check failed: {ex!r}"
+        try:
+            (config.config_dir() / "update-check.txt").parent.mkdir(parents=True, exist_ok=True)
+            (config.config_dir() / "update-check.txt").write_text(out)
+        except OSError:
+            pass
+        os._exit(0 if out.startswith("update check ok") else 1)
     _enable_dpi_awareness()
     cfg = config.load()
     tasks = {

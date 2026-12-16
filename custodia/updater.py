@@ -80,10 +80,27 @@ def _vtuple(v: str):
     return tuple(out + [0] * (3 - len(out)))
 
 
+_SSL = None
+
+
+def _ssl_context():
+    """Python in the packaged Mac app can't see macOS's certificates, so every HTTPS request
+    failed with CERTIFICATE_VERIFY_FAILED. Use certifi's list (bundled with the app)."""
+    global _SSL
+    if _SSL is None:
+        import ssl
+        try:
+            import certifi
+            _SSL = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _SSL = ssl.create_default_context()
+    return _SSL
+
+
 def _get(url: str, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": "Custodia-updater",
                                                "Accept": "application/vnd.github+json"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
 
 
 def _asset(release: dict, name: str) -> Optional[dict]:

@@ -193,6 +193,10 @@ jobs:
           pkill -f Custodia.app || true
           grep '"download"' "$H" | tail -1 | grep -q '"threats": [1-9]' || (echo "the download was not caught"; cat dl.log; exit 1)
           test ! -e "$HOME/dl-watch/invoice.com" || (echo "the threat was not quarantined"; exit 1)
+      - name: Test an update check from inside the built app (certificates)
+        run: |
+          dist/Custodia.app/Contents/MacOS/Custodia --check-updates; code=$?
+          cat "$HOME/Library/Application Support/Custodia/update-check.txt"; exit $code
       - name: Test installing an update (swap and restart)
         run: |
           mkdir -p upd && ditto -x -k dist/Custodia-macOS.zip upd

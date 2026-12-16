@@ -77,6 +77,7 @@ jobs:
           cp install-mac.sh dist/install-mac.sh
       - name: Check the app starts
         run: |
+          dist/Custodia.app/Contents/MacOS/Custodia --check-updates || (cat "$HOME/Library/Application Support/Custodia/update-check.txt"; exit 1)
           dist/Custodia.app/Contents/MacOS/Custodia > app.log 2>&1 &
           sleep 12
           pgrep -fl Custodia || (cat app.log; exit 1)
