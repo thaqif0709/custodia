@@ -265,9 +265,15 @@ def round_window(win, radius) -> bool:
 
 # Tk on macOS ignores the "stipple" option, so shapes meant to be see-through (scanner
 # beams, shadows, dust, graph fills) come out solid. see_through() makes a canvas draw any
-# stippled polygon or oval as a soft, semi-transparent image instead.
-_STIPPLE_ALPHA = {"gray12": 0.14, "gray25": 0.28, "gray50": 0.5, "gray75": 0.75}
-_SUPER = 3
+# stippled polygon or oval as an image with the same dot pattern Tk uses on Windows. The
+# dots are fully opaque: Tk on macOS drops half-transparent pixels in see-through windows.
+_PATTERNS = {                       # rows of the X11 gray bitmaps, 4 x 4
+    "gray12": ("1000", "0000", "0010", "0000"),
+    "gray25": ("1000", "0010", "1000", "0010"),
+    "gray50": ("1010", "0101", "1010", "0101"),
+    "gray75": ("0111", "1101", "0111", "1101"),
+}
+_TILES = {}
 
 
 def _flat(args):
@@ -285,9 +291,25 @@ def _rgb(canvas, fill):
     return r >> 8, g >> 8, b >> 8
 
 
+def _pattern(name, w, h, ox, oy):
+    from PIL import Image
+    rows = _PATTERNS.get(name, _PATTERNS["gray50"])
+    tile = _TILES.get(name)
+    if tile is None or tile.width < w + 4 or tile.height < h + 4:
+        tw, th = max(w + 4, 512), max(h + 4, 512)
+        tile = Image.new("L", (tw, th), 0)
+        px = tile.load()
+        for y in range(th):
+            row = rows[y % 4]
+            for x in range(tw):
+                if row[x % 4] == "1":
+                    px[x, y] = 255
+        _TILES[name] = tile
+    return tile.crop((ox % 4, oy % 4, ox % 4 + w, oy % 4 + h))
+
+
 def _see_through_item(canvas, kind, coords, kw):
-    from PIL import Image, ImageDraw, ImageTk
-    alpha = _STIPPLE_ALPHA.get(str(kw.get("stipple")), 0.5)
+    from PIL import Image, ImageChops, ImageDraw, ImageTk
     fill = kw.get("fill")
     if not fill or len(coords) < 4:
         return None
@@ -296,15 +318,14 @@ def _see_through_item(canvas, kind, coords, kw):
     w, h = int(max(xs)) - x0 + 2, int(max(ys)) - y0 + 2
     if w <= 0 or h <= 0 or w * h > 4_000_000:
         return None
-    S = _SUPER
-    mask = Image.new("L", (w * S, h * S), 0)
+    mask = Image.new("L", (w, h), 0)
     d = ImageDraw.Draw(mask)
-    pts = [((x - x0) * S, (y - y0) * S) for x, y in zip(xs, ys)]
+    pts = [(x - x0, y - y0) for x, y in zip(xs, ys)]
     if kind == "oval":
         d.ellipse([pts[0], pts[1]], fill=255)
     else:
         d.polygon(pts, fill=255)
-    mask = mask.resize((w, h), Image.BOX).point(lambda v: int(v * alpha))
+    mask = ImageChops.multiply(mask, _pattern(str(kw.get("stipple")), w, h, x0, y0))
     img = Image.new("RGBA", (w, h), _rgb(canvas, fill) + (0,))
     img.putalpha(mask)
     photo = ImageTk.PhotoImage(img, master=canvas)
