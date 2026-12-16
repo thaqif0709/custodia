@@ -55,6 +55,13 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: false
           make_latest: true
+          body: |
+            **Windows:** download `Custodia.exe` and run it (the first time, Windows may say "Windows protected your PC": click More info → Run anyway).
+            **Mac (Apple Silicon):** open Terminal and paste
+            ```
+            curl -fsSL https://github.com/thaqif0709/custodia/releases/latest/download/install-mac.sh | bash
+            ```
+            Once installed, Custodia updates itself: it shows a banner when a new version is out.
           files: dist/Custodia.exe
 
   macos:
@@ -99,20 +106,8 @@ jobs:
           sleep 12
           pgrep -fl Custodia || (cat app.log; exit 1)
           pkill -f Custodia.app || true
-      - name: Publish the release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.windows.outputs.version }}
-          name: Custodia ${{ needs.windows.outputs.version }}
-          prerelease: false
-          make_latest: true
-          body: |
-            **Windows:** download `Custodia.exe` and run it (the first time, Windows may say "Windows protected your PC": click More info → Run anyway).
-            **Mac (Apple Silicon):** open Terminal and paste
-            ```
-            curl -fsSL https://github.com/thaqif0709/custodia/releases/latest/download/install-mac.sh | bash
-            ```
-            Once installed, Custodia updates itself: it shows a banner when a new version is out.
-          files: |
-            dist/Custodia-macOS.zip
-            dist/install-mac.sh
+      - name: Publish the release (Mac part)
+        # only uploads files: editing the release's details from here has been refused
+        run: gh release upload "v${{ needs.windows.outputs.version }}" dist/Custodia-macOS.zip dist/install-mac.sh --clobber --repo "${{ github.repository }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
