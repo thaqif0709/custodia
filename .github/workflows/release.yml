@@ -77,7 +77,17 @@ jobs:
           cp install-mac.sh dist/install-mac.sh
       - name: Check the app starts
         run: |
-          dist/Custodia.app/Contents/MacOS/Custodia --check-updates || (cat "$HOME/Library/Application Support/Custodia/update-check.txt"; exit 1)
+          # the update check must work (certificates); GitHub's rate limit on a shared
+          # runner is not the app's fault, so that alone only warns
+          F="$HOME/Library/Application Support/Custodia/update-check.txt"
+          for i in 1 2 3; do
+            code=0; dist/Custodia.app/Contents/MacOS/Custodia --check-updates || code=$?
+            cat "$F"; echo
+            [ $code -eq 0 ] && break; sleep 20
+          done
+          if [ $code -ne 0 ]; then
+            grep -q "rate limit" "$F" && echo "::warning::update check hit GitHub's rate limit" || exit 1
+          fi
           dist/Custodia.app/Contents/MacOS/Custodia > app.log 2>&1 &
           sleep 12
           pgrep -fl Custodia || (cat app.log; exit 1)
