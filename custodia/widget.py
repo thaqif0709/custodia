@@ -63,6 +63,8 @@ _FONT_PT = {"F_TITLE": (9, "bold"), "F_HINT": (7, "normal"), "F_VALUE": (11, "bo
             "F_SMALL_B": (8, "bold"), "F_ROW": (9, "normal"), "F_ROW_B": (9, "bold"),
             "F_COMPACT": (9, "bold")}
 ZOOM_MIN, ZOOM_MAX = 0.75, 2.0
+TEXT_SIZES = (("Small", 1.0), ("Standard", 1.2), ("Large", 1.4), ("Extra large", 1.65),
+              ("Huge", 2.0))
 WIDTH_MIN, WIDTH_MAX = 210, 560          # widget width at 100% size
 GRAPH_MIN, GRAPH_MAX = 16, 150           # graph height at 100% size
 
@@ -326,7 +328,7 @@ class TopAppsPopup:
     def _layout(self):
         p, s = self.panel, self.s
         pad = int(10 * s)
-        W = int(250 * s)
+        W = int(250 * s * self.app.text)
         y = int(9 * s)
         x = pad
         for key, t in self.tabs.items():
@@ -466,7 +468,7 @@ class HistoryPopup:
             what = p.text(F_ROW, TEXT)
             when = p.text(F_SMALL, DIM, anchor="ne")
             self.rows.append((dot, what, when))
-        self.empty = p.text(F_SMALL, DIM, width=int(250 * s))
+        self.empty = p.text(F_SMALL, DIM, width=int(250 * s * app.text))
         self.footer = p.text(F_HINT, DIM)
         self.open_btn = p.text(F_SMALL_B, DIM)
         self.open_btn.config(text="Open log")
@@ -488,7 +490,7 @@ class HistoryPopup:
     def _layout(self):
         p, s = self.panel, self.s
         pad = int(10 * s)
-        W = int(self.W * s)
+        W = int(self.W * s * self.app.text)
         y = int(9 * s)
         self.title.place(pad, y)
         self.x.place(W - pad - measure(F_TITLE, "\u2715"), y)
@@ -712,7 +714,11 @@ class CustodiaWidget:
         self.base_s = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
         self.zoom = min(max(float(self.cfg.get("zoom") or 1.0), ZOOM_MIN), ZOOM_MAX)
         self.s = s = self.base_s * self.zoom
-        _scale_fonts(self.root, self.zoom)
+        try:
+            self.text = min(max(float(self.cfg.get("text_size") or 1.2), 0.8), 2.0)
+        except (TypeError, ValueError):
+            self.text = 1.2
+        _scale_fonts(self.root, self.zoom * self.text)
         self._resize_start = None
         self._zoom_save = None
         self.root.configure(bg=BG)
@@ -949,6 +955,12 @@ class CustodiaWidget:
         zm.add_separator()
         zm.add_command(label="Reset size and shape", command=self._reset_size)
         m.add_cascade(label="Widget size", menu=zm)
+        tm = tk.Menu(m, tearoff=0)
+        self.text_var = tk.DoubleVar(value=self.text)
+        for label, t in TEXT_SIZES:
+            tm.add_radiobutton(label=label, value=t, variable=self.text_var,
+                               command=lambda: self.set_text_size(self.text_var.get()))
+        m.add_cascade(label="Text size", menu=tm)
         self.startup_var = tk.BooleanVar(value=startup.is_enabled())
         m.add_checkbutton(label=startup.LABEL, variable=self.startup_var,
                           command=self._toggle_startup,
@@ -990,7 +1002,7 @@ class CustodiaWidget:
     def _layout_full(self, live=False):
         p, s = self.panel, self.s
         pad = int(10 * s)
-        W = int(self._width() * s)
+        W = int(self._width() * s * self.text)      # wider for bigger text
         inner = W - 2 * pad
         p.cv.itemconfigure(self.banner.id, width=W - int(36 * s))
         p.cv.itemconfigure(self.status.id, width=W - int(20 * s))
@@ -1202,7 +1214,7 @@ class CustodiaWidget:
             return
         w0, h0 = self._resize_start
         s = self.s
-        width = round(min(max(w0 + dx / s, WIDTH_MIN), WIDTH_MAX))
+        width = round(min(max(w0 + dx / (s * self.text), WIDTH_MIN), WIDTH_MAX))
         height = round(max(h0 + dy / s, 20))
         if (width, height) == (self._width(), self._height()):
             return
@@ -1231,7 +1243,7 @@ class CustodiaWidget:
         right = self.root.winfo_x() + self.root.winfo_width()
         self.zoom = self.cfg["zoom"] = zoom
         self.s = s = self.base_s * zoom
-        _scale_fonts(self.root, zoom)
+        _scale_fonts(self.root, zoom * self.text)
         self.panel.set_scale(s)
         for row in self.rows.values():
             row.rescale(s)
@@ -1249,6 +1261,23 @@ class CustodiaWidget:
             self._zoom_save = self.root.after(600, self._save_drag_pos)
         else:
             self._save_drag_pos()
+
+    def set_text_size(self, text):
+        text = min(max(float(text), 0.8), 2.0)
+        if abs(text - self.text) < 1e-3:
+            return
+        if self.popup:
+            self.popup.close()
+        right = self.root.winfo_x() + self.root.winfo_width()
+        self.text = self.cfg["text_size"] = text
+        _scale_fonts(self.root, self.zoom * text)
+        for row in self.rows.values():
+            row.rescale(self.s)
+        self._apply_layout()
+        self.root.update_idletasks()
+        self.root.geometry(f"+{max(0, right - self.root.winfo_reqwidth())}+{self.root.winfo_y()}")
+        self.panel.glass.refresh(force=True)
+        self._save_drag_pos()
 
     def _save_drag_pos(self):
         self._zoom_save = None

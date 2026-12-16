@@ -14,6 +14,7 @@ DEFAULTS = {
     "width": 248,           # widget width at 100% size (the corner grip changes it)
     "height": None,         # widget height at 100% size; None fits everything (corner grip)
     "zoom": 1.0,            # widget size: text and everything (Ctrl/Cmd + scroll)
+    "text_size": 1.2,       # text only: 1.0 small ... 1.2 standard ... 2.0 huge
     "glass": True,          # frosted-glass backgrounds (hides Custodia from screen capture)
     "tray": True,
     "splash": True,         # animated card in the middle of the screen while starting

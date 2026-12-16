@@ -16,6 +16,7 @@ for Apple Silicon Macs.
   graphs, the protection details, then the DISK, NET and GPU rows, then the Protection
   section, then RAM. Any shorter and it turns into the compact bar. Ctrl + scroll
   (⌘ + scroll on a Mac) or ⋯ → Widget size scales everything up or down
+- Text size (⋯ → Text size): Small, Standard (the default), Large, Extra large or Huge
 - CPU and GPU temperatures (see [Temperatures](#temperatures))
 - Click CPU or RAM to see the 5 apps using the most, grouped like Task Manager, with an End button
 - Protection status at a glance: Defender real-time protection, firewall, and virus-definition age
