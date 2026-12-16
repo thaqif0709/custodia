@@ -57,15 +57,53 @@ def _freshclam_conf() -> Path:
     return conf
 
 
+QUICK_DAYS = 30          # the quick scan reads files changed in the last month
+
+
 def quick_targets() -> List[str]:
     home = Path.home()
-    paths = [home / "Downloads", home / "Desktop", home / "Library" / "LaunchAgents",
-             Path("/Library/LaunchAgents"), Path("/Library/LaunchDaemons"), Path("/tmp")]
+    paths = [home / "Downloads", home / "Desktop", home / "Documents",
+             home / "Library" / "LaunchAgents", Path("/Library/LaunchAgents"),
+             Path("/Library/LaunchDaemons"), Path("/tmp")]
     return [str(p) for p in paths if p.exists()]
+
+
+def _quick_files(stop) -> List[str]:
+    """Files a quick scan reads: everything that starts at login, plus anything changed in
+    the last QUICK_DAYS days in the usual landing places (Downloads, Desktop, ...)."""
+    cutoff = time.time() - QUICK_DAYS * 86400
+    out = []
+    for top in quick_targets():
+        always = "Launch" in top
+        for root, dirs, files in os.walk(top, onerror=lambda e: None):
+            if stop():
+                return out
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for f in files:
+                p = os.path.join(root, f)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if not (st.st_mode & 0o170000 == 0o100000):      # regular files only
+                    continue
+                if always or st.st_mtime >= cutoff or st.st_ctime >= cutoff:
+                    out.append(p)
+    return out
 
 
 def full_targets() -> List[str]:
     return [str(Path.home()), "/Applications"]
+
+
+def full_excludes() -> List[str]:
+    """Folders a full scan skips: caches, and cloud folders whose files would be downloaded
+    just to be read (iCloud Drive, Dropbox, OneDrive, Google Drive...)."""
+    home = Path.home()
+    lib = home / "Library"
+    return [str(p) for p in (lib / "Caches", lib / "CloudStorage", lib / "Mobile Documents",
+                             lib / "Containers" / "com.apple.CloudDocs.MobileDocumentsFileProvider",
+                             home / ".Trash")]
 
 
 class ClamScanner:
@@ -80,6 +118,7 @@ class ClamScanner:
         self.current: Optional[str] = None
         self.started_at: Optional[float] = None
         self.target = ""
+        self.progress = ""          # e.g. "1,234 files · report.pdf", shown while it runs
         self._cancelled = False
 
     @property
@@ -100,16 +139,18 @@ class ClamScanner:
         self.current = kind
         self.started_at = time.time()
         self.target = path or ""
+        self.progress = ""
         self._cancelled = False
         threading.Thread(target=self._run, args=(kind, path), daemon=True).start()
         return True
 
     def cancel(self) -> None:
+        if self.busy:
+            self._cancelled = True
         with self._lock:
             proc = self._proc
         if proc is None:
             return
-        self._cancelled = True
         try:
             proc.terminate()
         except Exception:
@@ -157,26 +198,65 @@ class ClamScanner:
         if kind == UPDATE or not has_definitions():
             if kind != UPDATE:
                 self.events.put(ScanEvent("line", "Downloading virus definitions first…"))
+            self.progress = "downloading virus definitions…"
             code = self._update(lines)
             if kind == UPDATE or self._cancelled or (code not in (0, 1) and not has_definitions()):
                 self._finish(kind, label, code if code != 1 else 0, lines, 0, started, update=True)
                 return
         QUARANTINE.mkdir(parents=True, exist_ok=True)
-        targets = [path] if kind == CUSTOM else quick_targets() if kind == QUICK else full_targets()
-        cmd = [self.exe, f"--database={DB_DIR}", "--recursive", "--infected", "--stdout",
+        cmd = [self.exe, f"--database={DB_DIR}", "--recursive", "--stdout",
                f"--move={QUARANTINE}", f"--exclude-dir=^{re.escape(str(QUARANTINE))}",
-               f"--exclude-dir=^{re.escape(str(DB_DIR))}"] + targets
+               f"--exclude-dir=^{re.escape(str(DB_DIR))}"]
+        list_file = None
+        if kind == QUICK:
+            self.progress = "finding recent files…"
+            files = _quick_files(lambda: self._cancelled)
+            if self._cancelled:
+                self._finish(kind, label, -1, lines, 0, started)
+                return
+            if not files:
+                self._finish(kind, label, 0, lines, 0, started)
+                return
+            list_file = BASE / "quick-scan-files.txt"
+            list_file.write_text("\n".join(files) + "\n", errors="replace")
+            cmd.append(f"--file-list={list_file}")
+            total = len(files)
+        else:
+            if kind == FULL:
+                cmd += [f"--exclude-dir=^{re.escape(d)}" for d in full_excludes()]
+            cmd += [path] if kind == CUSTOM else full_targets()
+            total = 0
+        scanned = 0
+        last_show = 0.0
+        self.progress = "starting…"
 
         def line(t):
-            nonlocal threats, infected
+            nonlocal threats, infected, scanned, last_show
+            if t.endswith(": OK") or t.endswith(": Empty file") or t.endswith(": Excluded"):
+                scanned += 1
+                now = time.time()
+                if now - last_show > 0.4:
+                    last_show = now
+                    name = os.path.basename(t.rsplit(": ", 1)[0])
+                    if len(name) > 30:
+                        name = name[:28] + "\u2026"
+                    count = f"{scanned:,} of {total:,} files" if total else f"{scanned:,} files"
+                    self.progress = f"{count} \u00B7 {name}"
+                return
             lines.append(t)
             if t.endswith(" FOUND"):
                 threats += 1
+                scanned += 1
             m = re.match(r"Infected files:\s*(\d+)", t)
             if m:
                 infected = int(m.group(1))
             self.events.put(ScanEvent("line", t))
         code = self._exec(cmd, line)
+        if list_file is not None:
+            try:
+                list_file.unlink()
+            except OSError:
+                pass
         if infected is not None:
             threats = max(threats, infected)
         # Defender's codes, which the widget understands: 0 clean, 2 threats, else error.
@@ -207,5 +287,6 @@ class ClamScanner:
             msg = f"{label} failed (code {code}). {lines[-1] if lines else ''}".strip()
         self.current = None
         self.started_at = None
+        self.progress = ""
         self.events.put(ScanEvent("done", msg, ok, threats, kind, self.target, code,
                                   time.time() - started, cancelled))

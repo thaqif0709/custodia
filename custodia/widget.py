@@ -1683,8 +1683,10 @@ class CustodiaWidget:
         st = self._stats
         if self.scanner.busy:
             elapsed = int(time.time() - (self.scanner.started_at or time.time()))
-            return (f"{scanner.LABELS[self.scanner.current]} running\u2026 "
+            text = (f"{scanner.LABELS[self.scanner.current]} running\u2026 "
                     f"{elapsed // 60:02d}:{elapsed % 60:02d}")
+            progress = getattr(self.scanner, "progress", "")
+            return f"{text}\n{progress}" if progress else text
         ct = _fmt_temp(st.get("cpu_temp"), st.get("cpu_temp_src", ""))
         gt = _fmt_temp(st.get("gpu_temp"))
         lines = [f"CPU {st.get('cpu', 0):.0f}%{' ' + ct if ct else ''}  \u00B7  "
@@ -1898,8 +1900,11 @@ class CustodiaWidget:
         if self.scanner.busy:
             elapsed = int(time.time() - (self.scanner.started_at or time.time()))
             label = scanner.LABELS[self.scanner.current]
-            self.status.config(text=f"{label} running… {elapsed // 60:02d}:{elapsed % 60:02d}",
-                               fg=TEXT)
+            text = f"{label} running… {elapsed // 60:02d}:{elapsed % 60:02d}"
+            progress = getattr(self.scanner, "progress", "")
+            if progress:
+                text += f"\n{progress}"
+            self.status.config(text=text, fg=TEXT)
         self.root.after(250, self._poll)
 
     def _scan_finished(self, ev):
