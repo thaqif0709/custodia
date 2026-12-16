@@ -831,7 +831,8 @@ def run(cfg, tasks):
         root.update_idletasks()
         if mac:
             root.lift()
-        glassui.round_corners(root, int(glassui.CORNER_PX * s * 1.5))
+        if not mac:          # on macOS a see-through first window never appears
+            glassui.round_corners(root, int(glassui.CORNER_PX * s * 1.5))
 
         state = {"photo": photo, "t0": time.perf_counter(), "end": None}
 
@@ -843,8 +844,6 @@ def run(cfg, tasks):
                 state["end"] = now
             outro = 0.0 if state["end"] is None else min(1.0, (now - state["end"]) / OUTRO)
             img = painter.render(t, ready, outro)
-            if sys.platform == "darwin":
-                img = glassui.rounded(img, int(glassui.CORNER_PX * s * 1.5))
             state["photo"] = ImageTk.PhotoImage(img)
             cv.itemconfigure(item, image=state["photo"])
             try:

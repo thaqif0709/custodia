@@ -58,10 +58,6 @@ jobs:
           print('splash ran', round(time.time() - t, 2), 's')" &
           for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; screencapture -x shots/mac-1-src-$i.png; done
           wait
-      - name: Splash experiment
-        run: |
-          mkdir -p shots
-          for v in full noalpha noclear noclear-noalpha; do PYTHONPATH=. python .github/scripts/mac_splash_test.py $v; done
       - name: Build app
         run: |
           python -m PyInstaller --noconfirm --windowed --name Custodia \
