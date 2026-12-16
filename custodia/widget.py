@@ -1704,6 +1704,8 @@ def main():
         "dl_scanner": scanner.DefenderScanner,
         "history": lambda: history.load(1),
     }
+    if os.environ.get("CUSTODIA_DEBUG"):
+        print("[main] config", config.config_dir(), "splash", cfg.get("splash", True), flush=True)
     if cfg.get("splash", True):
         from custodia import splash
         warm = splash.run(cfg, tasks)

@@ -787,7 +787,15 @@ def run(cfg, tasks):
                 results[name] = None
         done.set()
 
+    import os
+    debug = os.environ.get("CUSTODIA_DEBUG")
+
+    def log(*a):
+        if debug:
+            print("[splash]", round(time.time() % 1000, 2), *a, flush=True)
+
     threading.Thread(target=work, daemon=True, name="custodia-startup").start()
+    log("start; pillow", Image is not None, "cfg splash", cfg.get("splash"))
     if Image is None:
         done.wait()
         return results
@@ -850,7 +858,10 @@ def run(cfg, tasks):
             root.after(max(1, int(33 - spent)), frame)
 
         root.after(1, frame)
+        log("window", root.winfo_geometry(), "mapped", root.winfo_ismapped(),
+            "viewable", root.winfo_viewable())
         root.mainloop()
+        log("done")
     except Exception:
         import traceback
         try:                                # the packaged app has no console: keep a note
