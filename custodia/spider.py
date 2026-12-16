@@ -1593,7 +1593,7 @@ class Spider:
                                  width=max(1, k))
 
         # near legs: the back pair now (the third over the fourth), the front pair after the
-        # sensor pod so they arch over it (the second over the first)
+        # sensor pod and its light so they arch over them (the second over the first)
         near = {lg[4]: lg for lg in legs if not lg[0]}
         for pair in (3, 2):
             if pair in near:
@@ -1633,10 +1633,6 @@ class Spider:
             poly(Hd(_circle(px + 0.9, ly + 1.2, 0.75, 6)), EYE_HOT, outline="")
         lens = Hd([(lx + 2.5, ly)])[0]
 
-        for pair in (0, 1):
-            if pair in near:
-                draw_leg(*near[pair])
-
         # soft shadow under the feet, on the floor only
         on_floor = mode not in FREE_MODES and abs(self.rot) < 0.2 and abs(self.oy - self.B) < 2 * k
         if on_floor and feet_x:
@@ -1673,6 +1669,11 @@ class Spider:
             line([(x0, 0.6), (x1, 0.6)], _hex(_mix(GREEN, DARK, 0.5)), 1.0)
             line([lens, (xh, 0.6)], GR, 1.1)
             poly(_circle(xh, 0.9, 2.0, 8), _hex(_mix(GREEN, WHITE, 0.6)), outline="")
+
+        # the front pair goes over the head and the scanner light
+        for pair in (0, 1):
+            if pair in near:
+                draw_leg(*near[pair])
 
         # dust and sparks kicked up by a landing
         de = (now - self.dust_t0) / 0.7
