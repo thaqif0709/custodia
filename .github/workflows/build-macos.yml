@@ -84,6 +84,19 @@ jobs:
           CUSTODIA_DEBUG=1 dist/Custodia.app/Contents/MacOS/Custodia > app.log 2>&1 &
           for i in 1 2 3 4 5 6; do sleep 0.7; screencapture -x shots/mac-0-start-$i.png; done
           sleep 8; screencapture -x shots/mac-2-running.png
+          # hover over the red button: the x, - symbols should show
+          python -c "
+          import Quartz, time
+          wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+          w = [x for x in wins if x.get('kCGWindowOwnerName') == 'Custodia'
+               and 200 <= x['kCGWindowBounds']['Width'] <= 600 and x['kCGWindowBounds']['Height'] > 200][0]
+          b = w['kCGWindowBounds']; pt = (b['X'] + 16, b['Y'] + 17)
+          print('widget at', dict(b), 'hover at', pt)
+          for i in range(6):
+              e = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (pt[0] - 5 + i, pt[1]), 0)
+              Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.1)
+          "
+          sleep 1; screencapture -x shots/mac-2-hover.png
           pgrep -fl Custodia || (echo "Custodia is not running" && exit 1)
           pkill -f Custodia.app || true; sleep 2
           cat ~/"Library/Application Support/Custodia/splash-error.log" || echo "no splash error"

@@ -532,6 +532,9 @@ class GlassPanel:
         cv.bind("<Button-3>", lambda e: on_menu(e) if on_menu else None)
         if macos.IS_MAC:     # Tk 8.6 on macOS reports the right button as button 2
             cv.bind("<Button-2>", lambda e: on_menu(e) if on_menu else None)
+            # A menu-bar app's windows are rarely the active ones, and macOS doesn't send
+            # mouse-moved events to them, so hover effects follow the pointer by polling.
+            cv.after(300, self._poll_hover)
 
     # layout
     def set_layout(self, fn):
@@ -622,6 +625,26 @@ class GlassPanel:
             set_fill(self.cv, item, color)
         else:
             item.config(fg=color)
+
+    def _poll_hover(self):
+        try:
+            if not self.cv.winfo_exists():
+                return
+            if self.win.state() == "normal" and self._press is None and not self._resizing:
+                px, py = self.cv.winfo_pointerxy()
+                x, y = px - self.cv.winfo_rootx(), py - self.cv.winfo_rooty()
+                w, h = self.cv.winfo_width(), self.cv.winfo_height()
+                inside = 0 <= x < w and 0 <= y < h
+                name = self._zone_at(x, y) if inside else None
+                if name != self._hover:
+                    self._set_hover(name)
+                grip = inside and self._in_grip(x, y)
+                if grip != getattr(self, "_grip_hover", False):
+                    self._grip_hover = grip
+                    self._grip_cursor(grip)
+            self.cv.after(60, self._poll_hover)
+        except tk.TclError:
+            pass
 
     def _on_hover(self, e):
         if self._resizing:
