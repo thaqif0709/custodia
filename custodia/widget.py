@@ -585,6 +585,14 @@ class CustodiaWidget:
         self.root = tk.Tk()
         macos.setup_tk(self.root)
         self.root.title("Custodia")
+        if sys.platform != "darwin":    # dialogs and the taskbar use it; the Mac uses the app's
+            try:
+                from PIL import ImageTk
+                from custodia.icons import app_icon
+                self._icons = [ImageTk.PhotoImage(app_icon(n), master=self.root) for n in (64, 32, 16)]
+                self.root.iconphoto(True, *self._icons)
+            except Exception:
+                pass
         # base_s: the screen's scale (characters use it); s: base_s times the widget's size
         self.base_s = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
         self.zoom = min(max(float(self.cfg.get("zoom") or 1.0), ZOOM_MIN), ZOOM_MAX)

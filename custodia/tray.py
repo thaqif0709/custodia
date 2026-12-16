@@ -1,31 +1,17 @@
 """System tray (notification area) icon, via pystray.
 
-The icon is a little shield-and-lens drawn with Pillow, tinted by protection status
-(green = fine, red = problem, blue = scanning). Left-click shows/hides the widget;
-right-click gives a short menu. pystray runs its own thread, so every action is handed
-back to the Tk thread through app.ui().
+The icon is a little camera head drawn with Pillow (see icons.py) whose lens shows the
+protection status (green = fine, red = problem, blue = scanning, orange = warning).
+Left-click shows/hides the widget; right-click gives a short menu. pystray runs its own
+thread, so every action is handed back to the Tk thread through app.ui().
 """
 import sys
 from typing import Optional
 
-STATUS_COLORS = {"good": (62, 207, 142), "bad": (242, 95, 92), "busy": (78, 161, 255),
-                 "warn": (245, 165, 36)}
-
 
 def _make_image(status: str):
-    from PIL import Image, ImageDraw
-    size = 64
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    color = STATUS_COLORS.get(status, STATUS_COLORS["good"])
-    shield = [(32, 3), (58, 12), (55, 38), (32, 61), (9, 38), (6, 12)]
-    d.polygon(shield, fill=(29, 32, 39, 255), outline=color + (255,))
-    d.line(shield + [shield[0]], fill=color + (255,), width=4)
-    d.ellipse((18, 18, 46, 46), fill=(233, 235, 238, 255))      # camera lens housing
-    d.ellipse((24, 24, 40, 40), fill=(27, 31, 39, 255))         # lens
-    d.ellipse((33, 26, 38, 31), fill=(111, 168, 255, 255))      # glint
-    d.ellipse((45, 14, 53, 22), fill=color + (255,))            # status light
-    return img
+    from custodia.icons import tray_image
+    return tray_image(status, 64)
 
 
 class TrayIcon:

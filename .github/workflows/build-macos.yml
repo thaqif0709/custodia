@@ -60,7 +60,9 @@ jobs:
           wait
       - name: Build app
         run: |
+          python -m custodia.icons build/icons
           python -m PyInstaller --noconfirm --windowed --name Custodia \
+            --icon build/icons/Custodia.icns \
             --osx-bundle-identifier app.custodia.widget \
             --hidden-import pystray._darwin --collect-submodules custodia custodia_app.py
           # A menu-bar app: no Dock icon.
