@@ -1092,6 +1092,9 @@ class Spider:
                 self.thread.geometry(geom)
                 if self._thread_geom is None:
                     self.thread.deiconify()
+                    if macos.IS_MAC:   # Tk's -topmost doesn't hold on the Mac: set the level
+                        self.thread.after(60, lambda t=self.thread: macos.float_everywhere(
+                            t, topmost=self.topmost))
                     self.thread.lower(self.win)
                 self._thread_geom = geom
         except tk.TclError:
