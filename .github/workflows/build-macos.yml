@@ -172,6 +172,27 @@ jobs:
           prerelease: true
           target_commitish: ${{ github.sha }}
           files: shots/*.png
+      - name: Test auto-scan of downloads in the built app (EICAR test file)
+        run: |
+          mkdir -p "$HOME/dl-watch"
+          python -c "
+          import json, pathlib
+          p = pathlib.Path.home() / 'Library/Application Support/Custodia/config.json'
+          c = json.loads(p.read_text()) if p.exists() else {}
+          c.update(splash=False, auto_scan_downloads=True, downloads_dir=str(pathlib.Path.home() / 'dl-watch'))
+          p.write_text(json.dumps(c))"
+          dist/Custodia.app/Contents/MacOS/Custodia > dl.log 2>&1 &
+          sleep 10
+          printf '%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$HOME/dl-watch/invoice.com"
+          H="$HOME/Library/Application Support/Custodia/scan-history.jsonl"
+          for i in $(seq 1 60); do
+            grep -q '"download"' "$H" 2>/dev/null && break; sleep 5
+          done
+          screencapture -x shots/mac-6-download.png
+          echo "--- history"; tail -3 "$H" || true
+          pkill -f Custodia.app || true
+          grep '"download"' "$H" | tail -1 | grep -q '"threats": [1-9]' || (echo "the download was not caught"; cat dl.log; exit 1)
+          test ! -e "$HOME/dl-watch/invoice.com" || (echo "the threat was not quarantined"; exit 1)
       - name: Test installing an update (swap and restart)
         run: |
           mkdir -p upd && ditto -x -k dist/Custodia-macOS.zip upd

@@ -1493,12 +1493,34 @@ class CustodiaWidget:
         return custom if custom and os.path.isdir(custom) else str(default_downloads_dir())
 
     def _start_download_watch(self):
-        if self.dl_watcher is not None or not self.dl_scanner.available:
+        if self.dl_watcher is not None or not self.cfg.get("auto_scan_downloads", True):
+            return
+        if not self.dl_scanner.available:
+            # e.g. ClamAV installed after Custodia started: look again in a minute
+            if not getattr(self, "_dl_retry", None):
+                def retry():
+                    self._dl_retry = None
+                    if self.dl_watcher is None and not self.dl_scanner.available:
+                        self.dl_scanner = scanner.DefenderScanner()
+                    self._start_download_watch()
+                self._dl_retry = self.root.after(60_000, retry)
             return
         folder = self._downloads_dir()
         if not os.path.isdir(folder):
             return
-        self.dl_watcher = DownloadsWatcher(folder, lambda p: self.ui(lambda: self._queue_download(p)))
+        self.dl_watcher = DownloadsWatcher(folder, lambda p: self.ui(lambda: self._queue_download(p)),
+                                           on_denied=lambda: self.ui(self._downloads_denied))
+
+    def _downloads_denied(self):
+        folder = os.path.basename(self._downloads_dir().rstrip("/\\")) or "Downloads"
+        msg = f"Can't see new files in {folder}: Custodia needs permission to read it"
+        self.status.config(text=msg, fg=WARN)
+        if macos.IS_MAC:
+            self._show_banner(f"Auto-scan can't read your {folder} folder\n"
+                              "Click to allow Custodia in Privacy & Security",
+                              action=macos.open_files_privacy, keep=True)
+        else:
+            self._show_banner(f"Auto-scan can't read your {folder} folder", keep=True)
 
     def _stop_download_watch(self):
         if self.dl_watcher is not None:

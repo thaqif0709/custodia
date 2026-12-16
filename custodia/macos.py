@@ -183,6 +183,17 @@ def open_path(path) -> None:
         pass
 
 
+def open_files_privacy() -> None:
+    """System Settings at Privacy & Security, where apps get access to Downloads etc."""
+    for url in ("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"):
+        try:
+            if subprocess.run(["open", url], timeout=10).returncode == 0:
+                return
+        except Exception:
+            pass
+
+
 def notify(title: str, body: str) -> None:
     def q(s):
         return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
