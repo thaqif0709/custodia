@@ -25,16 +25,65 @@ def setup_tk(root) -> None:
         root.tk.call("tk", "scaling", 96.0 / 72.0)
     except Exception:
         pass
+    take_menu_bar_from_tk()
     guard_menu_notifications()
 
 
 _MENU_GUARD = []
+_MENU_BAR = []
+
+
+def _libtk():
+    """The Tk library already loaded into this process, found through dyld."""
+    import ctypes
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    libc._dyld_image_count.restype = ctypes.c_uint32
+    libc._dyld_get_image_name.restype = ctypes.c_char_p
+    libc._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+    for i in range(libc._dyld_image_count()):
+        name = libc._dyld_get_image_name(i)
+        if name and os.path.basename(name).decode(errors="ignore").startswith("libtk8"):
+            return ctypes.CDLL(name.decode())
+    return None
+
+
+def take_menu_bar_from_tk() -> None:
+    """Tk keeps a Tk menu installed as the app's menu bar after the interpreter that made it
+    has gone (the splash screen's), and reads its freed memory when the menu bar is clicked:
+    a crash in TkActivateMenuEntry. Custodia uses no Tk menus on the Mac, so tell Tk to leave
+    the menu bar alone for good and put a plain Cocoa one in its place."""
+    if not IS_MAC or AppKit is None or _MENU_BAR:
+        return
+    try:
+        lib = _libtk()
+        if lib is not None:
+            lib.Tk_MacOSXTurnOffMenus()
+    except Exception:
+        pass
+    try:
+        bar = AppKit.NSMenu.alloc().initWithTitle_("")
+        app_item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Custodia", None, "")
+        app_item.setSubmenu_(AppKit.NSMenu.alloc().initWithTitle_("Custodia"))
+        bar.addItem_(app_item)
+        AppKit.NSApp().setMainMenu_(bar)
+        _MENU_BAR.append(bar)
+    except Exception:
+        pass
+
+
+def _main_menu_is_tk(tk_menu) -> bool:
+    try:
+        menu = AppKit.NSApp().mainMenu()
+        return menu is not None and menu.isKindOfClass_(tk_menu)
+    except Exception:
+        return True
 
 
 def guard_menu_notifications() -> None:
     """Tk listens for every menu in the app opening and closing and treats each one as a Tk
     menu. The ⋯ menu and the menu-bar icon's menu are plain Cocoa menus, so when one closed Tk
-    read garbage and the app crashed. Take Tk's listeners off and pass on only Tk's own menus."""
+    read garbage and the app crashed. Take Tk's listeners off and pass on only Tk's own menus,
+    and never while a Tk menu is the menu bar (Tk would read it when tracking ends)."""
     if not IS_MAC or AppKit is None:
         return
     try:
@@ -54,14 +103,18 @@ def guard_menu_notifications() -> None:
         class CustodiaMenuGuard(NSObject):
             def began_(self, note):
                 try:
-                    if note.object().isKindOfClass_(tk_menu) and app.respondsToSelector_("menuBeginTracking:"):
+                    if (note.object().isKindOfClass_(tk_menu) and not _main_menu_is_tk(tk_menu)
+                            and app.respondsToSelector_("menuBeginTracking:")):
+                        self.forwarded = True
                         app.menuBeginTracking_(note)
                 except Exception:
                     pass
 
             def ended_(self, note):
                 try:
-                    if note.object().isKindOfClass_(tk_menu) and app.respondsToSelector_("menuEndTracking:"):
+                    # end only what was begun (Tk starts a background loop on begin)
+                    if getattr(self, "forwarded", False) and not _main_menu_is_tk(tk_menu):
+                        self.forwarded = False
                         app.menuEndTracking_(note)
                 except Exception:
                     pass

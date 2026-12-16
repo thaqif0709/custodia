@@ -9,6 +9,7 @@ on:
       - "tools/stamp_build.py"
       - "tools/update_swap_test.py"
       - "tools/mac_silk_test.py"
+      - "tools/mac_menubar_test.py"
       - "install-mac.sh"
       - "requirements.txt"
       - ".github/workflows/build-macos.yml"
@@ -70,6 +71,8 @@ jobs:
           python tools/mac_silk_test.py
           python tools/mac_silk_test.py --not-on-top
           rm -f "$HOME/Library/Application Support/Custodia/config.json"   # back to defaults
+      - name: Tk never owns the menu bar (from source)
+        run: python tools/mac_menubar_test.py
       - name: Build app
         run: |
           python tools/stamp_build.py testing ${{ github.sha }}
