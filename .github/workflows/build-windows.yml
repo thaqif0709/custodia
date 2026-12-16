@@ -6,6 +6,8 @@ on:
     paths:
       - "custodia/**"
       - "custodia_app.py"
+      - "tools/stamp_build.py"
+      - "tools/update_swap_test.py"
       - "requirements.txt"
       - ".github/workflows/build-windows.yml"
   workflow_dispatch:
@@ -27,9 +29,26 @@ jobs:
         run: python -c "import pystray, custodia.widget, custodia.tray, custodia.scanner, custodia.gpu, custodia.history, custodia.characters, custodia.splash; print(custodia.characters.available()); print(pystray.Icon, custodia.scanner.find_mpcmdrun())"
       - name: Make icons
         run: python -m custodia.icons build/icons
+      - name: Stamp the build (test channel)
+        run: python tools/stamp_build.py testing ${{ github.sha }}
       - name: Build exe
         run: python -m PyInstaller --noconfirm --onefile --noconsole --name Custodia --icon build/icons/Custodia.ico --hidden-import pystray._win32 --collect-submodules custodia custodia_app.py
-      - name: Publish to the "latest build" release
+      - name: Test installing an update (swap and restart)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force upd | Out-Null
+          Copy-Item dist/Custodia.exe upd/Custodia.exe
+          Copy-Item dist/Custodia.exe upd/Custodia.update.exe
+          (Get-Item upd/Custodia.exe).LastWriteTime = (Get-Date).AddDays(-3)
+          python tools/update_swap_test.py upd/Custodia.exe upd/Custodia.update.exe
+          Start-Sleep 25
+          Get-ChildItem upd
+          if (Test-Path upd/Custodia.update.exe) { throw "the update file was not moved into place" }
+          if ((Get-Item upd/Custodia.exe).LastWriteTime -lt (Get-Date).AddDays(-1)) { throw "Custodia.exe was not replaced" }
+          $p = Get-Process Custodia -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*upd*" }
+          if (-not $p) { throw "the updated Custodia did not start" }
+          $p | Format-Table Id, Path
+          Get-Process Custodia -ErrorAction SilentlyContinue | Stop-Process -Force
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-build
@@ -37,3 +56,12 @@ jobs:
           prerelease: true
           target_commitish: ${{ github.sha }}
           files: dist/Custodia.exe
+      - name: Publish the build stamp (the updater compares it)
+        run: Set-Content -NoNewline -Path build-windows.txt -Value "${{ github.sha }}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: Custodia latest build
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: build-windows.txt

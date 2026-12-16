@@ -1,0 +1,101 @@
+name: Release
+
+# Publishes a stable release (the version in custodia/__init__.py) for Windows and macOS.
+# Installed copies on the stable channel offer it as an update.
+# Run it from the Actions tab, or: gh api -X POST repos/OWNER/REPO/actions/workflows/release.yml/dispatches -f ref=BRANCH
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          V=$(python -c "import re; print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', open('custodia/__init__.py').read()).group(1))")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh api "repos/${{ github.repository }}/releases/tags/v$V" >/dev/null 2>&1; then
+            echo "v$V is already released: raise __version__ in custodia/__init__.py first"; exit 1
+          fi
+          echo "Releasing $V"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Build exe
+        run: |
+          python tools/stamp_build.py stable ${{ github.sha }}
+          python -m custodia.icons build/icons
+          python -m PyInstaller --noconfirm --onefile --noconsole --name Custodia --icon build/icons/Custodia.ico --hidden-import pystray._win32 --collect-submodules custodia custodia_app.py
+      - name: Publish the release (Windows part)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Custodia ${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          make_latest: true
+          files: dist/Custodia.exe
+
+  macos:
+    needs: windows
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Build app
+        run: |
+          python tools/stamp_build.py stable ${{ github.sha }}
+          python -m custodia.icons build/icons
+          python -m PyInstaller --noconfirm --windowed --name Custodia \
+            --icon build/icons/Custodia.icns \
+            --osx-bundle-identifier app.custodia.widget \
+            --hidden-import pystray._darwin --collect-submodules custodia custodia_app.py
+          plutil -insert LSUIElement -bool true dist/Custodia.app/Contents/Info.plist
+          V="${{ needs.windows.outputs.version }}"
+          plutil -replace CFBundleShortVersionString -string "$V" dist/Custodia.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string "$V" dist/Custodia.app/Contents/Info.plist
+          codesign --force --deep -s - dist/Custodia.app
+          ditto -c -k --keepParent dist/Custodia.app dist/Custodia-macOS.zip
+          cp install-mac.sh dist/install-mac.sh
+      - name: Check the app starts
+        run: |
+          dist/Custodia.app/Contents/MacOS/Custodia > app.log 2>&1 &
+          sleep 12
+          pgrep -fl Custodia || (cat app.log; exit 1)
+          pkill -f Custodia.app || true
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.windows.outputs.version }}
+          name: Custodia ${{ needs.windows.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          make_latest: true
+          body: |
+            **Windows:** download `Custodia.exe` and run it (the first time, Windows may say "Windows protected your PC": click More info → Run anyway).
+            **Mac (Apple Silicon):** open Terminal and paste
+            ```
+            curl -fsSL https://github.com/thaqif0709/custodia/releases/latest/download/install-mac.sh | bash
+            ```
+            Once installed, Custodia updates itself: it shows a banner when a new version is out.
+          files: |
+            dist/Custodia-macOS.zip
+            dist/install-mac.sh

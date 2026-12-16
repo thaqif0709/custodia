@@ -6,6 +6,9 @@ on:
     paths:
       - "custodia/**"
       - "custodia_app.py"
+      - "tools/stamp_build.py"
+      - "tools/update_swap_test.py"
+      - "install-mac.sh"
       - "requirements.txt"
       - ".github/workflows/build-macos.yml"
   workflow_dispatch:
@@ -60,6 +63,7 @@ jobs:
           wait
       - name: Build app
         run: |
+          python tools/stamp_build.py testing ${{ github.sha }}
           python -m custodia.icons build/icons
           python -m PyInstaller --noconfirm --windowed --name Custodia \
             --icon build/icons/Custodia.icns \
@@ -67,6 +71,9 @@ jobs:
             --hidden-import pystray._darwin --collect-submodules custodia custodia_app.py
           # A menu-bar app: no Dock icon.
           plutil -insert LSUIElement -bool true dist/Custodia.app/Contents/Info.plist
+          V=$(python -c "from custodia import _build; print(_build.VERSION)")
+          plutil -replace CFBundleShortVersionString -string "$V" dist/Custodia.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string "$V" dist/Custodia.app/Contents/Info.plist
           codesign --force --deep -s - dist/Custodia.app
           ditto -c -k --keepParent dist/Custodia.app dist/Custodia-macOS.zip
       - name: Launch the app and take screenshots
@@ -156,6 +163,19 @@ jobs:
           prerelease: true
           target_commitish: ${{ github.sha }}
           files: shots/*.png
+      - name: Test installing an update (swap and restart)
+        run: |
+          mkdir -p upd && ditto -x -k dist/Custodia-macOS.zip upd
+          touch upd/Custodia.app/old-copy
+          cp dist/Custodia-macOS.zip upd/.Custodia-update.zip
+          python tools/update_swap_test.py upd/Custodia.app upd/.Custodia-update.zip
+          sleep 15
+          ls -la upd
+          test ! -e upd/Custodia.app/old-copy || (echo "the app was not replaced"; exit 1)
+          test ! -e upd/Custodia.app.old || (echo "the old copy was left behind"; exit 1)
+          pgrep -fl "upd/Custodia.app" || (echo "the updated Custodia did not start"; exit 1)
+          pkill -f Custodia.app || true
+        run: sed 's#releases/latest/download#releases/download/latest-build#' install-mac.sh > dist/install-mac.sh
       - name: Publish to the "latest build" release
         uses: softprops/action-gh-release@v2
         with:
@@ -165,7 +185,16 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: |
             dist/Custodia-macOS.zip
-            install-mac.sh
+            dist/install-mac.sh
+      - name: Publish the build stamp (the updater compares it)
+        run: printf %s "${{ github.sha }}" > build-macos.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: Custodia latest build
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: build-macos.txt
       - name: Test the one-line installer
         run: |
           curl -fsSL https://github.com/thaqif0709/custodia/releases/download/latest-build/install-mac.sh | bash

@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox
 
 import psutil
 
-from custodia import __version__, config, history, notify, scanner, security, startup, tray
+from custodia import __version__, config, history, notify, scanner, security, startup, tray, updater
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
@@ -698,6 +698,9 @@ class CustodiaWidget:
         self.cfg = cfg or config.load()
         warm = warm or {}
         self.theme = None
+        self.update_info = None         # an updater.Update once one is found
+        self._updating = False
+        self._banner_action = None
         self._apply_theme(recolor=False)
         self.root = tk.Tk()
         macos.setup_tk(self.root)
@@ -825,7 +828,10 @@ class CustodiaWidget:
         self._place()
         self._refresh_security_idle()
         self.security = security.SecurityMonitor(lambda st: self.ui(lambda: self._apply_security(st)))
+        updater.cleanup()
         self.tray = tray.start(self) if self.cfg.get("tray", True) else None
+        if updater.supported():
+            self.root.after(45_000, self._auto_update_check)
         self._hint_shown = False
         if self.cfg.get("mascot", True):
             self._start_mascot()
@@ -886,6 +892,10 @@ class CustodiaWidget:
         Menu = macmenu.NativeMenu if macos.IS_MAC else tk.Menu
         macmenu.dispatch = self.ui
         m = Menu(self.root, tearoff=0)
+        if self.update_info is not None:
+            m.add_command(label=f"Install update: Custodia {self.update_info.version}\u2026",
+                          command=self.install_update)
+            m.add_separator()
         state = "normal" if self.scanner.available else "disabled"
         m.add_command(label="Quick scan", command=lambda: self._start_scan(scanner.QUICK),
                       state=state)
@@ -969,7 +979,13 @@ class CustodiaWidget:
                           state="normal" if startup.supported() else "disabled")
         m.add_separator()
         m.add_command(label="About temperatures\u2026", command=self.temperature_help)
-        m.add_command(label=f"About Custodia {__version__}", command=self._about)
+        up = "normal" if updater.supported() else "disabled"
+        m.add_command(label="Check for updates\u2026", command=lambda: self.check_updates(True),
+                      state=up)
+        self.testing_var = tk.BooleanVar(value=self._update_channel() == updater.TESTING)
+        m.add_checkbutton(label="Get test builds", variable=self.testing_var,
+                          command=self._toggle_test_builds, state=up)
+        m.add_command(label=f"About Custodia {updater.VERSION}", command=self._about)
         m.add_command(label="Exit", command=self.quit)
         self.menu = m
 
@@ -1122,7 +1138,7 @@ class CustodiaWidget:
             self.banner_rect = round_rect(p.cv, pad, y, W - pad, y + bh, int(6 * s),
                                           fill=BANNER_BG, outline=BANNER_EDGE, tags=("full",))
             p.cv.tag_raise(self.banner.id)
-            p.zone("banner", (pad, y, W - pad, y + bh), lambda e: self._hide_banner())
+            p.zone("banner", (pad, y, W - pad, y + bh), lambda e: self._banner_click())
             y += bh + int(7 * s)
         else:
             p.cv.itemconfigure(self.banner_rect, state="hidden")
@@ -1728,10 +1744,123 @@ class CustodiaWidget:
 
     def _about(self):
         self._dialog(messagebox.showinfo, "About Custodia",
-                     f"Custodia {__version__}\n\n"
+                     f"{updater.describe()}\n\n"
                      f"GPU source: {self.gpu.source}\n"
                      f"Scanner: {self.scanner.exe or scanner.ENGINE + ' not found'}\n"
                      f"Settings: {config.config_dir()}")
+
+    # ---------- updates ----------
+    def _update_channel(self):
+        ch = self.cfg.get("update_channel")
+        if ch in (updater.STABLE, updater.TESTING):
+            return ch
+        return updater.TESTING if updater.CHANNEL == updater.TESTING else updater.STABLE
+
+    def _toggle_test_builds(self):
+        self.cfg["update_channel"] = updater.TESTING if self.testing_var.get() else updater.STABLE
+        config.save(self.cfg)
+        self.update_info = None
+        self._rebuild_menu()
+        self.check_updates(manual=False)
+
+    def _rebuild_menu(self):
+        old = self.menu
+        self._build_menu()
+        try:
+            if isinstance(old, tk.Menu):
+                old.destroy()
+        except tk.TclError:
+            pass
+
+    def _auto_update_check(self):
+        if self.cfg.get("auto_update_check", True):
+            self.check_updates(manual=False)
+        self.root.after(6 * 3600 * 1000, self._auto_update_check)
+
+    def check_updates(self, manual=True):
+        if not updater.supported() or self._updating:
+            return
+        channel = self._update_channel()
+
+        def work():
+            try:
+                found, err = updater.check(channel), None
+            except Exception as ex:          # offline, GitHub busy, ...
+                found, err = None, ex
+            self.ui(lambda: self._update_checked(found, err, manual))
+        threading.Thread(target=work, daemon=True, name="custodia-update-check").start()
+
+    def _update_checked(self, found, err, manual):
+        if err is not None:
+            if manual:
+                self._dialog(messagebox.showwarning, "Custodia",
+                             f"Could not check for updates:\n{err}")
+            return
+        if found is None:
+            if manual:
+                self._dialog(messagebox.showinfo, "Custodia",
+                             f"You have the latest version.\n\n{updater.describe()}")
+            return
+        new = self.update_info is None or self.update_info.version != found.version
+        self.update_info = found
+        self._rebuild_menu()
+        if self.tray is not None:
+            self.tray.refresh_menu()
+        if manual:
+            self.install_update()
+        elif new:
+            notify.toast("Custodia update available",
+                         f"Version {found.version} is ready. Click the widget's banner to install.")
+            self._show_banner(f"Update available: Custodia {found.version}\nClick here to install",
+                              action=self.install_update, keep=True)
+
+    def install_update(self):
+        u = self.update_info
+        if u is None or self._updating or not updater.supported():
+            return
+        if not self._dialog(messagebox.askyesno, "Update Custodia",
+                            f"Install Custodia {u.version}?\n\n"
+                            "Custodia closes, updates and opens again (about half a minute)."):
+            return
+        if self.scanner.busy:
+            if not self._dialog(messagebox.askyesno, "Update Custodia",
+                                "A scan is running. Stop it and update?"):
+                return
+            self.scanner.cancel()
+        self._updating = True
+        last = [0.0]
+
+        def progress(got, total):
+            now = time.time()
+            if total and now - last[0] > 0.3:
+                last[0] = now
+                pct = int(got * 100 / total)
+                self.ui(lambda: self._show_banner(f"Downloading Custodia {u.version}\u2026 {pct}%",
+                                                  keep=True))
+
+        def work():
+            try:
+                path = updater.download(u, progress)
+                self.ui(lambda: self._finish_update(path))
+            except Exception as ex:
+                self.ui(lambda: self._update_failed(ex))
+        self._show_banner(f"Downloading Custodia {u.version}\u2026", keep=True)
+        threading.Thread(target=work, daemon=True, name="custodia-update").start()
+
+    def _finish_update(self, path):
+        try:
+            updater.install(path)
+        except Exception as ex:
+            self._update_failed(ex)
+            return
+        self._show_banner("Restarting with the new version\u2026", keep=True)
+        self.root.after(300, self.quit)
+
+    def _update_failed(self, ex):
+        self._updating = False
+        self._hide_banner()
+        self._dialog(messagebox.showwarning, "Custodia",
+                     f"The update did not install:\n{ex}\n\nCustodia keeps running as before.")
 
     def _dialog(self, fn, *args, **kw):
         # Dialogs can hide behind a topmost borderless window; drop topmost while open.
@@ -1754,7 +1883,14 @@ class CustodiaWidget:
             self.mascot.alarm(title)
         self._show_banner(f"{title}\n{body}")
 
-    def _show_banner(self, text):
+    def _banner_click(self):
+        action, self._banner_action = self._banner_action, None
+        self._hide_banner()
+        if action:
+            action()
+
+    def _show_banner(self, text, action=None, keep=False):
+        self._banner_action = action
         self.banner.config(text=text)
         self.banner_visible = True
         if not self.cfg.get("compact"):
@@ -1763,7 +1899,7 @@ class CustodiaWidget:
         self.panel.request_layout()
         if getattr(self, "_banner_job", None):
             self.root.after_cancel(self._banner_job)
-        self._banner_job = self.root.after(120_000, self._hide_banner)
+        self._banner_job = None if keep else self.root.after(120_000, self._hide_banner)
 
     def _hide_banner(self):
         self._banner_job = None

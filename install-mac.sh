@@ -1,10 +1,10 @@
 #!/bin/bash
 # Installs (or updates) Custodia on a Mac. Run it with:
-#   curl -fsSL https://github.com/thaqif0709/custodia/releases/download/latest-build/install-mac.sh | bash
+#   curl -fsSL https://github.com/thaqif0709/custodia/releases/latest/download/install-mac.sh | bash
 # curl doesn't mark what it downloads as "from the internet", so macOS opens the app without
 # the "Custodia Not Opened" prompt that a browser download gets.
 set -euo pipefail
-URL="https://github.com/thaqif0709/custodia/releases/download/latest-build/Custodia-macOS.zip"
+URL="https://github.com/thaqif0709/custodia/releases/latest/download/Custodia-macOS.zip"
 DEST="/Applications"
 [ -w "$DEST" ] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
 

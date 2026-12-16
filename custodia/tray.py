@@ -21,6 +21,10 @@ class TrayIcon:
         self._status = "good"
         item = pystray.MenuItem
         menu = pystray.Menu(
+            item(lambda i: f"Install update: Custodia {app.update_info.version}…"
+                 if app.update_info is not None else "Install update",
+                 lambda: app.ui(app.install_update),
+                 visible=lambda i: app.update_info is not None),
             item("Show/hide widget", lambda: app.ui(app.toggle_widget), default=True),
             item("Compact mode", lambda: app.ui(app.toggle_compact),
                  checked=lambda i: bool(app.cfg.get("compact"))),
@@ -44,6 +48,12 @@ class TrayIcon:
                 self.icon.icon = _make_image(status)
             except Exception:
                 pass
+
+    def refresh_menu(self):
+        try:
+            self.icon.update_menu()
+        except Exception:
+            pass
 
     def set_tooltip(self, text: str):
         try:
