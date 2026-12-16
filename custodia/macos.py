@@ -27,6 +27,7 @@ def setup_tk(root) -> None:
         pass
     take_menu_bar_from_tk()
     guard_menu_notifications()
+    stop_focus_stealing()
 
 
 _MENU_GUARD = []
@@ -69,6 +70,48 @@ def take_menu_bar_from_tk() -> None:
         _MENU_BAR.append(bar)
     except Exception:
         pass
+
+
+_ACTIVATION = {"allow": 0, "installed": False}
+
+
+def stop_focus_stealing() -> None:
+    """Tk makes the whole app active (takes the keyboard from whatever you are typing in)
+    every time it shows a window. Custodia shows windows by itself: the spider's silk thread,
+    a character coming back after a full-screen app. Only let Tk activate the app while it is
+    active already (you clicked it) or inside ``allow_activation()`` (a dialog to answer)."""
+    if not IS_MAC or AppKit is None or _ACTIVATION["installed"]:
+        return
+    try:
+        import objc
+        tk_app = objc.lookUpClass("TKApplication")
+
+        def activateIgnoringOtherApps_(self, flag):
+            if _ACTIVATION["allow"] > 0 or self.isActive():
+                objc.super(tk_app, self).activateIgnoringOtherApps_(flag)
+
+        objc.classAddMethods(tk_app, [objc.selector(
+            activateIgnoringOtherApps_, selector=b"activateIgnoringOtherApps:", signature=b"v@:Z")])
+        _ACTIVATION["installed"] = True
+    except Exception:
+        pass
+
+
+class allow_activation:
+    """``with allow_activation():`` lets Custodia come to the front, e.g. for a dialog."""
+
+    def __enter__(self):
+        _ACTIVATION["allow"] += 1
+        if IS_MAC and AppKit is not None:
+            try:
+                AppKit.NSApp().activateIgnoringOtherApps_(True)
+            except Exception:
+                pass
+        return self
+
+    def __exit__(self, *exc):
+        _ACTIVATION["allow"] -= 1
+        return False
 
 
 def _main_menu_is_tk(tk_menu) -> bool:

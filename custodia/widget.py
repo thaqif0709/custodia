@@ -1895,7 +1895,8 @@ class CustodiaWidget:
         # Dialogs can hide behind a topmost borderless window; drop topmost while open.
         self._set_topmost(False)
         try:
-            return fn(*args, parent=self.root, **kw)
+            with macos.allow_activation():    # a dialog needs an answer: come to the front
+                return fn(*args, parent=self.root, **kw)
         finally:
             self._set_topmost(bool(self.cfg["topmost"]))
 

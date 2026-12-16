@@ -10,6 +10,7 @@ on:
       - "tools/update_swap_test.py"
       - "tools/mac_silk_test.py"
       - "tools/mac_menubar_test.py"
+      - "tools/mac_focus_test.py"
       - "install-mac.sh"
       - "requirements.txt"
       - ".github/workflows/build-macos.yml"
@@ -73,6 +74,10 @@ jobs:
           rm -f "$HOME/Library/Application Support/Custodia/config.json"   # back to defaults
       - name: Tk never owns the menu bar (from source)
         run: python tools/mac_menubar_test.py
+      - name: Showing a window doesn't take the keyboard from other apps (from source)
+        run: |
+          python tools/mac_focus_test.py --no-guard || true    # Tk on its own, for comparison
+          python tools/mac_focus_test.py
       - name: Build app
         run: |
           python tools/stamp_build.py testing ${{ github.sha }}
