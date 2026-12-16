@@ -796,7 +796,9 @@ def run(cfg, tasks):
     try:
         from PIL import ImageTk
         root = tk.Tk()
-        root.withdraw()
+        mac = sys.platform == "darwin"
+        if not mac:          # macOS won't re-show a borderless window that was withdrawn
+            root.withdraw()
         root.overrideredirect(True)
         root.attributes("-topmost", True)
         s = max(1.0, root.winfo_fpixels("1i") / 96.0)
@@ -816,8 +818,11 @@ def run(cfg, tasks):
             root.attributes("-alpha", 0.0)
         except tk.TclError:
             pass
-        root.deiconify()
+        if not mac:
+            root.deiconify()
         root.update_idletasks()
+        if mac:
+            root.lift()
         glassui.round_corners(root, int(glassui.CORNER_PX * s * 1.5))
 
         state = {"photo": photo, "t0": time.perf_counter(), "end": None}

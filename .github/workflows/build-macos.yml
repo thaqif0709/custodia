@@ -48,16 +48,21 @@ jobs:
           print(ev)
           assert ev.threats == 1 and (tmp / "q" / "eicar.com").exists(), "EICAR not caught"
           EOF
-      - name: Splash on its own (shows any error)
+      - name: Splash on its own (with and without the fade)
         run: |
           mkdir -p shots
-          python -c "
-          import time
+          for v in fade nofade; do
+            python -c "
+          import sys, time, tkinter
+          if sys.argv[1] == 'nofade':
+              orig = tkinter.Tk.attributes
+              tkinter.Tk.attributes = lambda self, *a: None if a and a[0] == '-alpha' else orig(self, *a)
           from custodia import splash
           t = time.time(); r = splash.run({}, {'wait': lambda: time.sleep(1.0)})
-          print('splash ran', round(time.time() - t, 2), 's', r)" &
-          sleep 1.6; screencapture -x shots/mac-1-splash-source.png
-          wait
+          print(sys.argv[1], 'splash ran', round(time.time() - t, 2), 's')" $v &
+            sleep 1.8; screencapture -x shots/mac-1-splash-$v.png
+            wait
+          done
       - name: Build app
         run: |
           python -m PyInstaller --noconfirm --windowed --name Custodia \
