@@ -208,3 +208,24 @@ def fullscreen_app_running() -> bool:
     except Exception:
         pass
     return False
+
+
+def round_window(win, radius) -> bool:
+    """Round an opaque window's corners in its native layer (Tk's see-through mode would
+    hide the app's first window)."""
+    if AppKit is None:
+        return False
+    try:
+        nsw = _ns_window(win.title())
+        if nsw is None:
+            return False
+        view = nsw.contentView()
+        view.setWantsLayer_(True)
+        view.layer().setCornerRadius_(float(radius))
+        view.layer().setMasksToBounds_(True)
+        nsw.setOpaque_(False)
+        nsw.setBackgroundColor_(AppKit.NSColor.clearColor())
+        nsw.setHasShadow_(True)
+        return True
+    except Exception:
+        return False

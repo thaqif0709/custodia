@@ -17,7 +17,7 @@ try:
 except ImportError:          # no Pillow: the app simply starts without a splash
     Image = None
 
-from custodia import glassui, themes
+from custodia import glassui, macos, themes
 
 GW, GH = 120, 112            # the art grid
 W, H = GW * 3, GH * 3        # card size at scale 1 (one art pixel = 3 screen pixels)
@@ -804,6 +804,7 @@ def run(cfg, tasks):
     try:
         from PIL import ImageTk
         root = tk.Tk()
+        root.title("Custodia splash")
         mac = sys.platform == "darwin"
         if not mac:          # macOS won't re-show a borderless window that was withdrawn
             root.withdraw()
@@ -835,8 +836,8 @@ def run(cfg, tasks):
         if not mac:
             glassui.round_corners(root, radius)
 
-        # A see-through window that is made see-through before macOS first shows it never
-        # appears, so on the Mac the corners are cut once the card is on screen.
+        # Tk's see-through mode hides the app's first window on macOS, so there the corners
+        # are rounded in the native window layer once the card is on screen.
         state = {"photo": photo, "t0": time.perf_counter(), "end": None, "round": not mac}
 
         def frame():
@@ -848,10 +849,8 @@ def run(cfg, tasks):
             outro = 0.0 if state["end"] is None else min(1.0, (now - state["end"]) / OUTRO)
             img = painter.render(t, ready, outro)
             if not state["round"] and t > 0.2 and root.winfo_viewable():
-                glassui.round_corners(root, radius)
+                macos.round_window(root, radius)
                 state["round"] = True
-            if mac and state["round"]:
-                img = glassui.rounded(img, radius)
             state["photo"] = ImageTk.PhotoImage(img)
             cv.itemconfigure(item, image=state["photo"])
             try:
