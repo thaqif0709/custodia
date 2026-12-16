@@ -884,6 +884,7 @@ class CustodiaWidget:
     # ---------- menu ----------
     def _build_menu(self):
         Menu = macmenu.NativeMenu if macos.IS_MAC else tk.Menu
+        macmenu.dispatch = self.ui
         m = Menu(self.root, tearoff=0)
         state = "normal" if self.scanner.available else "disabled"
         m.add_command(label="Quick scan", command=lambda: self._start_scan(scanner.QUICK),

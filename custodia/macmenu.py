@@ -4,10 +4,16 @@ Tk's own menus on macOS hook into the system menu bar, and Tk 8.6 can crash in
 TkActivateMenuEntry when the menu bar is clicked while one of them is in an odd state. On
 the Mac the widget's menu is built from plain AppKit menus instead, so that Tk menu code
 never runs. Tk variables (BooleanVar, DoubleVar, ...) still hold the check marks.
+
+While a menu is open, Tk keeps its event loop going in the background and calls Python
+from there. That is only safe while tkinter's mainloop is waiting in Tcl, so the menu is
+opened from the Cocoa run loop (not from inside a Python callback), and the chosen action
+goes back to Tk through ``dispatch`` (the app's thread-safe queue), never directly.
 """
 from custodia import macos
 
 _Target = None
+dispatch = None     # set by the app: runs a function on the Tk thread, later
 
 
 def _target_class():
@@ -21,6 +27,14 @@ def _target_class():
                     owner = getattr(self, "owner", None)
                     if owner is not None:
                         owner._chosen(int(sender.tag()))
+                except Exception:
+                    pass
+
+            def popUp_(self, menu):
+                try:
+                    owner = getattr(self, "owner", None)
+                    if owner is not None:
+                        owner._run_popup(menu)
                 except Exception:
                     pass
 
@@ -79,10 +93,16 @@ class NativeMenu:
             h = AppKit.NSScreen.screens()[0].frame().size.height
         except Exception:
             h = 0
-        ns.popUpMenuPositioningItem_atLocation_inView_(None, (x, h - y), None)
+        self._where = (x, h - y)
+        # opened by the Cocoa run loop once this Tk callback has returned (see above)
+        self._target.performSelector_withObject_afterDelay_("popUp:", ns, 0.0)
+
+    def _run_popup(self, ns):
+        self._pick = None
+        ns.popUpMenuPositioningItem_atLocation_inView_(None, self._where, None)
         pick, self._pick = self._pick, None
-        if pick is not None:                    # run it once the menu has closed
-            pick()
+        if pick is not None and dispatch is not None:
+            dispatch(pick)
 
     # ---- internals ----
     def _chosen(self, tag):
