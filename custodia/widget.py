@@ -17,7 +17,7 @@ from custodia import __version__, config, history, notify, scanner, security, st
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
-from custodia import characters, glassui, macos, themes
+from custodia import characters, glassui, macmenu, macos, themes
 from custodia.processes import ProcessSampler, end_app
 
 BG = "#15171c"
@@ -883,7 +883,8 @@ class CustodiaWidget:
 
     # ---------- menu ----------
     def _build_menu(self):
-        m = tk.Menu(self.root, tearoff=0)
+        Menu = macmenu.NativeMenu if macos.IS_MAC else tk.Menu
+        m = Menu(self.root, tearoff=0)
         state = "normal" if self.scanner.available else "disabled"
         m.add_command(label="Quick scan", command=lambda: self._start_scan(scanner.QUICK),
                       state=state)
@@ -916,7 +917,7 @@ class CustodiaWidget:
         self.splash_var = tk.BooleanVar(value=bool(self.cfg.get("splash", True)))
         m.add_checkbutton(label="Startup animation", variable=self.splash_var,
                           command=self._toggle_splash)
-        ch = tk.Menu(m, tearoff=0)
+        ch = Menu(m, tearoff=0)
         self.character_var = tk.StringVar(value=self.cfg.get("character", characters.DEFAULT))
         for key, label in characters.available():
             ch.add_radiobutton(label=label, value=key, variable=self.character_var,
@@ -925,7 +926,7 @@ class CustodiaWidget:
         self.mascot_var = tk.BooleanVar(value=bool(self.cfg.get("mascot", True)))
         m.add_checkbutton(label="Show character", variable=self.mascot_var,
                           command=self._toggle_mascot)
-        sz = tk.Menu(m, tearoff=0)
+        sz = Menu(m, tearoff=0)
         self.mascot_size_var = tk.DoubleVar(value=float(self.cfg.get("mascot_size", 1.0)))
         for label, v in (("Small", 0.75), ("Medium", 1.0), ("Large", 1.35)):
             sz.add_radiobutton(label=label, value=v, variable=self.mascot_size_var,
@@ -940,13 +941,13 @@ class CustodiaWidget:
         self.topmost_var = tk.BooleanVar(value=bool(self.cfg["topmost"]))
         m.add_checkbutton(label="Always on top", variable=self.topmost_var,
                           command=self._toggle_topmost)
-        op = tk.Menu(m, tearoff=0)
+        op = Menu(m, tearoff=0)
         self.alpha_var = tk.DoubleVar(value=float(self.cfg["alpha"]))
         for a in (1.0, 0.92, 0.8, 0.65):
             op.add_radiobutton(label=f"{int(a * 100)}%", value=a, variable=self.alpha_var,
                                command=self._set_alpha)
         m.add_cascade(label="Opacity", menu=op)
-        zm = tk.Menu(m, tearoff=0)
+        zm = Menu(m, tearoff=0)
         self.size_var = tk.DoubleVar(value=self.zoom)
         for label, z in (("Small", 0.85), ("Normal", 1.0), ("Large", 1.25), ("Extra large", 1.5),
                          ("Huge", 2.0)):
@@ -955,7 +956,7 @@ class CustodiaWidget:
         zm.add_separator()
         zm.add_command(label="Reset size and shape", command=self._reset_size)
         m.add_cascade(label="Widget size", menu=zm)
-        tm = tk.Menu(m, tearoff=0)
+        tm = Menu(m, tearoff=0)
         self.text_var = tk.DoubleVar(value=self.text)
         for label, t in TEXT_SIZES:
             tm.add_radiobutton(label=label, value=t, variable=self.text_var,

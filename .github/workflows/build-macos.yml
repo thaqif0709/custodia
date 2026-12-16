@@ -97,6 +97,31 @@ jobs:
               Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.1)
           "
           sleep 1; screencapture -x shots/mac-2-hover.png
+          # the ... menu (native on the Mac): open it, then pick "Compact mode" by typing
+          python -c "
+          import Quartz, time
+          wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+          w = [x for x in wins if x.get('kCGWindowOwnerName') == 'Custodia'
+               and 200 <= x['kCGWindowBounds']['Width'] <= 600 and x['kCGWindowBounds']['Height'] > 200][0]
+          b = w['kCGWindowBounds']; pt = (b['X'] + b['Width'] - 20, b['Y'] + 17)
+          print('menu button at', pt)
+          for kind in (Quartz.kCGEventMouseMoved, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+              e = Quartz.CGEventCreateMouseEvent(None, kind, pt, Quartz.kCGMouseButtonLeft)
+              Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.25)
+          "
+          sleep 1.5; screencapture -x shots/mac-2-menu.png
+          python -c "
+          import Quartz, time
+          def key(code=0, text=None):
+              for down in (True, False):
+                  e = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+                  if text: Quartz.CGEventKeyboardSetUnicodeString(e, len(text), text)
+                  Quartz.CGEventPost(Quartz.kCGHIDEventTap, e); time.sleep(0.05)
+          for ch in 'Compact':
+              key(0, ch)
+          time.sleep(0.6); key(36)   # Return
+          "
+          sleep 2; screencapture -x shots/mac-2-compact.png
           pgrep -fl Custodia || (echo "Custodia is not running" && exit 1)
           pkill -f Custodia.app || true; sleep 2
           cat ~/"Library/Application Support/Custodia/splash-error.log" || echo "no splash error"
