@@ -98,7 +98,8 @@ jobs:
           wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
           mine = [(w.get('kCGWindowName'), w.get('kCGWindowLayer'), dict(w['kCGWindowBounds'])) for w in wins if w.get('kCGWindowOwnerName') == 'Custodia']
           for m in mine: print(m)
-          assert any(l == 3 for n, l, b in mine), 'no window at the floating level'
+          assert any(l == 3 and n != 'Custodia' for n, l, b in mine), 'the character is not at the floating level'
+          assert any(l == 3 and n == 'Custodia' for n, l, b in mine), 'the widget is not at the floating level'
           "
           # hover over the red button: the x, - symbols should show
           python -c "

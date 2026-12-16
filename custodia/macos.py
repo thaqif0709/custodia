@@ -123,6 +123,20 @@ def float_everywhere(win, shadow=False, topmost=None) -> None:
         pass
 
 
+def set_level(win, topmost: bool) -> None:
+    """Above other apps' windows (floating level) or among them (normal level). Tk's -topmost
+    alone doesn't hold for Custodia's borderless windows on macOS."""
+    if AppKit is None:
+        return
+    try:
+        nsw = _ns_window(win.title())
+        if nsw is not None:
+            nsw.setHidesOnDeactivate_(False)
+            nsw.setLevel_(3 if topmost else 0)
+    except Exception:
+        pass
+
+
 def screen_areas():
     """The work area (without the menu bar and the Dock) of every display, as
     (left, top, right, bottom) in Tk's coordinates, the menu-bar display first; or None."""

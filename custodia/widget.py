@@ -726,7 +726,7 @@ class CustodiaWidget:
         self._zoom_save = None
         self.root.configure(bg=BG)
         self.root.overrideredirect(True)
-        self.root.attributes("-topmost", bool(self.cfg["topmost"]))
+        self._set_topmost(bool(self.cfg["topmost"]))
         try:
             self.root.attributes("-alpha", float(self.cfg["alpha"]))
         except tk.TclError:
@@ -840,6 +840,8 @@ class CustodiaWidget:
         self._tick()
         self._poll()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        if macos.IS_MAC:     # the native window exists once it is on screen
+            self.root.after(600, lambda: self._set_topmost(bool(self.cfg["topmost"])))
 
     def ui(self, fn):
         """Run fn on the Tk thread (safe to call from worker threads)."""
@@ -1691,7 +1693,7 @@ class CustodiaWidget:
         if self.root.state() == "withdrawn":
             self.root.deiconify()
             self.root.overrideredirect(True)
-            self.root.attributes("-topmost", bool(self.cfg["topmost"]))
+            self._set_topmost(bool(self.cfg["topmost"]))
             self.root.after(80, self.panel.glass.reapply)
             self.root.after(120, lambda: self.panel.glass.refresh(force=True))
 
@@ -1722,9 +1724,14 @@ class CustodiaWidget:
         if not self.cfg["alerts"]:
             self._hide_banner()
 
+    def _set_topmost(self, on):
+        self.root.attributes("-topmost", on)
+        if macos.IS_MAC:
+            macos.set_level(self.root, on)
+
     def _toggle_topmost(self):
         self.cfg["topmost"] = bool(self.topmost_var.get())
-        self.root.attributes("-topmost", self.cfg["topmost"])
+        self._set_topmost(bool(self.cfg["topmost"]))
         config.save(self.cfg)
 
     def _set_alpha(self):
@@ -1864,11 +1871,11 @@ class CustodiaWidget:
 
     def _dialog(self, fn, *args, **kw):
         # Dialogs can hide behind a topmost borderless window; drop topmost while open.
-        self.root.attributes("-topmost", False)
+        self._set_topmost(False)
         try:
             return fn(*args, parent=self.root, **kw)
         finally:
-            self.root.attributes("-topmost", bool(self.cfg["topmost"]))
+            self._set_topmost(bool(self.cfg["topmost"]))
 
     # ---------- alerts ----------
     def _alert(self, key, title, body, cooldown=ALERT_COOLDOWN):
