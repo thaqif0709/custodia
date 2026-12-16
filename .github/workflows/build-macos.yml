@@ -61,7 +61,7 @@ jobs:
       - name: Splash experiment
         run: |
           mkdir -p shots
-          for v in full noalpha noclear noclear-noalpha; do python .github/scripts/mac_splash_test.py $v; done
+          for v in full noalpha noclear noclear-noalpha; do PYTHONPATH=. python .github/scripts/mac_splash_test.py $v; done
       - name: Build app
         run: |
           python -m PyInstaller --noconfirm --windowed --name Custodia \
