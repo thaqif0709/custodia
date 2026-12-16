@@ -92,6 +92,14 @@ jobs:
           CUSTODIA_DEBUG=1 dist/Custodia.app/Contents/MacOS/Custodia > app.log 2>&1 &
           for i in 1 2 3 4 5 6; do sleep 0.7; screencapture -x shots/mac-0-start-$i.png; done
           sleep 8; screencapture -x shots/mac-2-running.png
+          # "Character always on top" is on by default: the character must float above other apps
+          python -c "
+          import Quartz
+          wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+          mine = [(w.get('kCGWindowName'), w.get('kCGWindowLayer'), dict(w['kCGWindowBounds'])) for w in wins if w.get('kCGWindowOwnerName') == 'Custodia']
+          for m in mine: print(m)
+          assert any(l == 3 for n, l, b in mine), 'no window at the floating level'
+          "
           # hover over the red button: the x, - symbols should show
           python -c "
           import Quartz, time

@@ -99,9 +99,11 @@ def _ns_window(title):
     return None
 
 
-def float_everywhere(win, shadow=False) -> None:
+def float_everywhere(win, shadow=False, topmost=None) -> None:
     """Keep a character on every desktop (Space), but not over full-screen apps, without the
-    drop shadow macOS gives borderless windows. Call once the window is on screen."""
+    drop shadow macOS gives borderless windows. Call once the window is on screen.
+    topmost True/False sets the window's level directly: Tk's -topmost doesn't reliably
+    keep a borderless window above (or let it go behind) other apps' windows."""
     if AppKit is None:
         return
     try:
@@ -112,6 +114,11 @@ def float_everywhere(win, shadow=False) -> None:
         # app's own Space stays clear of characters)
         nsw.setCollectionBehavior_(1 | 16 | 64)
         nsw.setHasShadow_(bool(shadow))
+        if topmost is not None:
+            nsw.setHidesOnDeactivate_(False)
+            nsw.setLevel_(3 if topmost else 0)      # NSFloatingWindowLevel / NSNormalWindowLevel
+            if not topmost:
+                nsw.orderBack_(None)
     except Exception:
         pass
 

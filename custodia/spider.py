@@ -229,7 +229,7 @@ class Spider:
         self.c.bind("<Button-3>", app._show_menu)
         if sys.platform == "darwin":
             self.c.bind("<Button-2>", app._show_menu)
-        self.win.after(400, lambda: macos.float_everywhere(self.win))
+        self.win.after(400, lambda: macos.float_everywhere(self.win, topmost=self.topmost))
         self._hover_check = Hover()      # self.hover is updated every frame
 
         self._set_area(work_area(app.root))
@@ -1166,7 +1166,7 @@ class Spider:
             self._web_c = tk.Canvas(self.web, width=size, height=size, bg=KEY,
                                     highlightthickness=0, bd=0)
             self._web_c.pack()
-            self.web.after(300, lambda w=self.web: macos.float_everywhere(w))
+            self.web.after(300, lambda w=self.web: macos.float_everywhere(w, topmost=self.topmost))
             self.web.lower(self.win)
             if self.hidden:
                 self.web.withdraw()

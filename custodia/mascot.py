@@ -377,7 +377,7 @@ class Mascot:
         self.c.bind("<Button-3>", app._show_menu)
         if sys.platform == "darwin":
             self.c.bind("<Button-2>", app._show_menu)
-        self.win.after(400, lambda: macos.float_everywhere(self.win))
+        self.win.after(400, lambda: macos.float_everywhere(self.win, topmost=bool(topmost)))
         self._hover_check = Hover()      # self.hover is updated every frame
 
         self.left, self.top, self.right, self.bottom = work_area(app.root)
