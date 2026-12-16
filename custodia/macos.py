@@ -268,11 +268,11 @@ def round_window(win, radius) -> bool:
 # stippled polygon or oval as rows of dashed lines that give the same dot pattern Tk uses
 # on Windows. (Images can't do it: in see-through windows Tk on macOS drops any image pixel
 # that has nothing solid under it.)
-_PATTERNS = {            # per pattern: (row step, dash, offset of even rows, of odd rows)
-    "gray12": (2, (1, 3), 0, 2),
-    "gray25": (1, (1, 3), 0, 2),
-    "gray50": (1, (1, 1), 0, 1),
-    "gray75": (1, (3, 1), 0, 2),
+_PATTERNS = {           # dash offsets (of a 1-on 3-off dash) for each of 4 pixel rows
+    "gray12": ((0,), (), (2,), ()),
+    "gray25": ((0,), (2,), (0,), (2,)),
+    "gray50": ((0, 2), (1, 3), (0, 2), (1, 3)),
+    "gray75": ((0, 1, 2), (0, 2, 3), (0, 1, 2), (0, 2, 3)),
 }
 _seq = [0]
 
@@ -311,26 +311,26 @@ def _see_through_item(canvas, kind, coords, kw):
         ys = [cy + ry * math.sin(2 * math.pi * i / 32) for i in range(32)]
     else:
         xs, ys = coords[0::2], coords[1::2]
-    step, dash, off0, off1 = _PATTERNS.get(str(kw.get("stipple")), _PATTERNS["gray50"])
+    rows = _PATTERNS.get(str(kw.get("stipple")), _PATTERNS["gray50"])
     _seq[0] += 1
     tag = f"_st{_seq[0]}"
     tags = kw.get("tags", ())
     tags = (tags,) if isinstance(tags, str) else tuple(tags or ())
-    opts = {"fill": fill, "width": 1, "dash": dash, "capstyle": "butt", "tags": tags + (tag,)}
+    opts = {"fill": fill, "width": 1, "dash": (1, 3), "capstyle": "butt",
+            "tags": tags + (tag,)}
     if kw.get("state"):
         opts["state"] = kw["state"]
-    period = sum(dash)
     for yi in range(int(math.floor(min(ys))), int(math.ceil(max(ys))) + 1):
-        if yi % step:
+        offs = rows[yi % 4]
+        if not offs:
             continue
-        odd = (yi // step) % 2
         for xa, xb in _spans(xs, ys, yi + 0.5):
             xa, xb = math.ceil(xa - 0.5), math.floor(xb - 0.5) + 1
             if xb <= xa:
                 continue
-            # keep the dots on a fixed grid, wherever the span starts
-            shift = (xa - (off1 if odd else off0)) % period
-            canvas.create_line(xa, yi + 0.5, xb, yi + 0.5, dashoffset=shift, **opts)
+            for off in offs:
+                # keep the dots on a fixed grid, wherever the span starts
+                canvas.create_line(xa, yi + 0.5, xb, yi + 0.5, dashoffset=(xa - off) % 4, **opts)
     return tag
 
 
