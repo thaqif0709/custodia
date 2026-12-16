@@ -312,7 +312,7 @@ WING_RIMS = tuple(_rim(r, 0.8) for r in WING_COVERTS)
 class Mascot:
     def __init__(self, app, scale: float = 1.0, topmost: bool = True, x=None, direction=None):
         self.app = app
-        self.k = app.s * scale
+        self.k = app.base_s * scale
         k = self.k
         self.W, self.H = int(190 * k), int(198 * k)
         self.win = tk.Toplevel(app.root)

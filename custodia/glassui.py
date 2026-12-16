@@ -520,6 +520,8 @@ class GlassPanel:
         self._press = None
         self._layout_cb = None
         self._layout_pending = False
+        self.grip = None
+        self._resizing = False
         self.glass = Glass(win, self.cv, s, glass_on)
         cv = self.cv
         cv.bind("<ButtonPress-1>", self._on_press)
@@ -545,13 +547,29 @@ class GlassPanel:
         if self._layout_cb is not None:
             self._layout_cb()
 
-    def resize(self, w, h):
+    def resize(self, w, h, live=False):
+        """live: the user is dragging the size, so the glass catches up a few times a second."""
         w, h = int(w), int(h)
         if (int(self.cv.cget("width")), int(self.cv.cget("height"))) != (w, h):
             self.cv.config(width=w, height=h)
             self.win.update_idletasks()
-            self.glass.refresh(force=True)
+            if live:
+                self.glass.moved()
+            else:
+                self.glass.refresh(force=True)
             round_corners(self.win, int(CORNER_PX * self.s))
+
+    def set_scale(self, s):
+        self.s = self.glass.s = s
+        macos.blur_radius(self.win, int(CORNER_PX * s))
+
+    # resize grip: (bbox, on_start(), on_drag(dx, dy), on_end())
+    def set_grip(self, bbox, on_start=None, on_drag=None, on_end=None):
+        self.grip = (bbox, on_start, on_drag, on_end) if bbox else None
+
+    def _in_grip(self, x, y):
+        g = self.grip
+        return bool(g) and g[0][0] <= x <= g[0][2] and g[0][1] <= y <= g[0][3]
 
     # widgets
     def text(self, font, fill, **kw) -> CText:
@@ -588,6 +606,17 @@ class GlassPanel:
                 self._paint(item, hov)
         self.cv.config(cursor="hand2" if name else "")
 
+    def _grip_cursor(self, on):
+        if on:
+            for cur in ("bottom_right_corner", "size_nw_se", "sizing", "fleur"):
+                try:
+                    self.cv.config(cursor=cur)
+                    return
+                except tk.TclError:
+                    continue
+        else:
+            self.cv.config(cursor="hand2" if self._hover else "")
+
     def _paint(self, item, color):
         if isinstance(item, int):
             set_fill(self.cv, item, color)
@@ -595,13 +624,25 @@ class GlassPanel:
             item.config(fg=color)
 
     def _on_hover(self, e):
+        if self._resizing:
+            return
         self._set_hover(self._zone_at(e.x, e.y))
+        if self._in_grip(e.x, e.y):
+            self._grip_cursor(True)
 
     def _on_press(self, e):
         self._press = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), e.x, e.y)
         self._dragging = False
+        if self._in_grip(e.x, e.y):
+            self._resizing = True
+            if self.grip[1]:
+                self.grip[1]()
 
     def _on_motion_drag(self, e):
+        if self._resizing and self._press:
+            if self.grip and self.grip[2]:
+                self.grip[2](e.x_root - self._press[0], e.y_root - self._press[1])
+            return
         if not self._press or not self.draggable:
             return
         px, py, wx, wy, _x, _y = self._press
@@ -616,6 +657,12 @@ class GlassPanel:
     def _on_release(self, e):
         press, self._press = self._press, None
         if press is None:
+            return
+        if self._resizing:
+            self._resizing = False
+            if self.grip and self.grip[3]:
+                self.grip[3]()
+            self._grip_cursor(self._in_grip(e.x, e.y))
             return
         if getattr(self, "_dragging", False):
             self._dragging = False
@@ -637,6 +684,8 @@ _FONTS = {}
 
 
 def _font(font):
+    if isinstance(font, tkfont.Font):
+        return font
     f = _FONTS.get(font)
     if f is None:
         f = _FONTS[font] = tkfont.Font(font=font)

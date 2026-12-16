@@ -11,6 +11,9 @@ DEFAULTS = {
     "alpha": 0.92,
     "interval_ms": 1000,
     "compact": False,
+    "width": 248,           # widget width at 100% size (the corner grip changes it)
+    "graph_h": 24,          # graph height at 100% size (the corner grip changes it)
+    "zoom": 1.0,            # widget size: text and everything (Ctrl/Cmd + scroll)
     "glass": True,          # frosted-glass backgrounds (hides Custodia from screen capture)
     "tray": True,
     "splash": True,         # animated card in the middle of the screen while starting

@@ -184,6 +184,15 @@ def blur_style(win, dark=True) -> None:
         pass
 
 
+def blur_radius(win, radius) -> None:
+    ev = _BLUR.get(win.title()) if AppKit is not None else None
+    if ev is not None:
+        try:
+            ev.layer().setCornerRadius_(float(radius))
+        except Exception:
+            pass
+
+
 def show_blur(win, on=True) -> None:
     ev = _BLUR.get(win.title()) if AppKit is not None else None
     if ev is not None:

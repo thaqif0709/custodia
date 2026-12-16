@@ -200,7 +200,7 @@ HEAD_SHADE = ([(HEAD_RX * 0.965 * math.cos(math.radians(d)), HEAD_RY * 0.955 * m
 class Cat:
     def __init__(self, app, scale: float = 1.0, topmost: bool = True, x=None, direction=None):
         self.app = app
-        self.k = app.s * scale
+        self.k = app.base_s * scale
         k = self.k
         self.z = k * ZOOM
         self.W, self.H = int(190 * k), int(198 * k)

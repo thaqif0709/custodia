@@ -56,6 +56,29 @@ F_SMALL_B = (FONT, 8, "bold")
 F_ROW = (FONT, 9)
 F_ROW_B = (FONT, 9, "bold")
 F_COMPACT = (FONT, 9, "bold")
+F_MORE = (FONT, 11)
+# point size and weight of each font above; _scale_fonts turns them into named fonts that
+# follow the widget's size setting
+_FONT_PT = {"F_TITLE": (9, "bold"), "F_HINT": (7, "normal"), "F_VALUE": (11, "bold"),
+            "F_EXTRA": (8, "bold"), "F_DETAIL": (8, "normal"), "F_SMALL": (8, "normal"),
+            "F_SMALL_B": (8, "bold"), "F_ROW": (9, "normal"), "F_ROW_B": (9, "bold"),
+            "F_COMPACT": (9, "bold"), "F_MORE": (11, "normal")}
+ZOOM_MIN, ZOOM_MAX = 0.75, 2.0
+WIDTH_MIN, WIDTH_MAX = 210, 560          # widget width at 100% size
+GRAPH_MIN, GRAPH_MAX = 16, 150           # graph height at 100% size
+
+
+def _scale_fonts(root, zoom):
+    """Create (first call) or resize the widget's fonts. Every text using them follows."""
+    g = globals()
+    px_per_pt = root.winfo_fpixels("1p")
+    for name, (pt, weight) in _FONT_PT.items():
+        size = -max(6, round(pt * px_per_pt * zoom))     # negative: pixels, finer than points
+        f = g.get(name)
+        if isinstance(f, tkfont.Font):
+            f.configure(size=size)
+        else:
+            g[name] = tkfont.Font(root=root, family=FONT, size=size, weight=weight)
 
 
 _POPUP_IDS = itertools.count(1)
@@ -166,12 +189,23 @@ class MetricRow:
         self.x0 = self.y0 = 0
         self.w = 10
         self._max_px = int((WIDTH - 24) * s)
+        self._detail = ""
+
+    def rescale(self, s, graph_h=24):
+        """After the widget's size or graph height changed (fonts already resized)."""
+        self.s = s
+        self.gh = int(graph_h * s) if self.graph else 0
+        self.l1 = linespace(F_VALUE)
+        self.l2 = linespace(F_DETAIL)
 
     def height(self):
         return self.l1 + self.l2 + ((int(2 * self.s) + self.gh) if self.graph else 0)
 
     def place(self, x0, y0, w):
         self.x0, self.y0, self.w = x0, y0, w
+        if self._max_px != w:
+            self._max_px = w
+            self.detail.config(text=self._fit(self._detail))
         yb = y0 + self.l1
         self.title.place(x0, yb - int(1 * self.s))
         if self.hint:
@@ -191,6 +225,7 @@ class MetricRow:
     def set(self, value_text: str, color: str, detail: str, graph_value=None):
         self.value.config(text=value_text, fg=color)
         self._place_extra()
+        self._detail = detail
         self.detail.config(text=self._fit(detail))
         if self.graph:
             self.history.append(float(graph_value or 0.0))
@@ -550,7 +585,13 @@ class CustodiaWidget:
         self.root = tk.Tk()
         macos.setup_tk(self.root)
         self.root.title("Custodia")
-        self.s = s = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        # base_s: the screen's scale (characters use it); s: base_s times the widget's size
+        self.base_s = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        self.zoom = min(max(float(self.cfg.get("zoom") or 1.0), ZOOM_MIN), ZOOM_MAX)
+        self.s = s = self.base_s * self.zoom
+        _scale_fonts(self.root, self.zoom)
+        self._resize_start = None
+        self._zoom_save = None
         self.root.configure(bg=BG)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", bool(self.cfg["topmost"]))
@@ -596,7 +637,7 @@ class CustodiaWidget:
         # Header
         self.brand = p.text(F_TITLE, TEXT, tags=full)
         self.brand.config(text="◆ CUSTODIA")
-        self.more_btn = p.text((FONT, 11), DIM, tags=full)
+        self.more_btn = p.text(F_MORE, DIM, tags=full)
         self.more_btn.config(text="⋯")
         self.close_btn = p.text(F_TITLE, DIM, tags=full)
         self.close_btn.config(text="✕")
@@ -632,10 +673,21 @@ class CustodiaWidget:
         self.check_labels = {k: p.text(F_SMALL, DIM, relayout=True, tags=full)
                              for k in ("av", "fw", "defs")}
         self.status = p.text(F_SMALL, DIM, width=int((WIDTH - 20) * s), relayout=True, tags=full)
+        # resize grip in the bottom-right corner: three short diagonal lines
+        self.grip_lines = [p.cv.create_line(0, 0, 1, 1, fill=DIM, tags=full) for _ in range(3)]
+        for row in self.rows.values():
+            row.rescale(s, self._graph_h())
 
         self._build_compact()
         self._build_menu()
         p.set_layout(self._layout)
+        for seq in ("<Control-MouseWheel>", "<Command-MouseWheel>"):
+            try:
+                p.cv.bind(seq, self._on_zoom_wheel)
+            except tk.TclError:
+                pass
+        p.cv.bind("<Control-Button-4>", lambda e: self._zoom_step(1))
+        p.cv.bind("<Control-Button-5>", lambda e: self._zoom_step(-1))
 
         self._update_checks()
         self._apply_layout()
@@ -763,6 +815,15 @@ class CustodiaWidget:
             op.add_radiobutton(label=f"{int(a * 100)}%", value=a, variable=self.alpha_var,
                                command=self._set_alpha)
         m.add_cascade(label="Opacity", menu=op)
+        zm = tk.Menu(m, tearoff=0)
+        self.size_var = tk.DoubleVar(value=self.zoom)
+        for label, z in (("Small", 0.85), ("Normal", 1.0), ("Large", 1.25), ("Extra large", 1.5),
+                         ("Huge", 2.0)):
+            zm.add_radiobutton(label=f"{label} ({int(z * 100)}%)", value=z,
+                               variable=self.size_var, command=lambda: self.set_zoom(self.size_var.get()))
+        zm.add_separator()
+        zm.add_command(label="Reset size and shape", command=self._reset_size)
+        m.add_cascade(label="Widget size", menu=zm)
         self.startup_var = tk.BooleanVar(value=startup.is_enabled())
         m.add_checkbutton(label=startup.LABEL, variable=self.startup_var,
                           command=self._toggle_startup,
@@ -786,11 +847,28 @@ class CustodiaWidget:
         else:
             self._layout_full()
 
-    def _layout_full(self):
+    def _width(self):
+        try:
+            w = float(self.cfg.get("width") or WIDTH)
+        except (TypeError, ValueError):
+            w = WIDTH
+        return min(max(w, WIDTH_MIN), WIDTH_MAX)
+
+    def _graph_h(self):
+        try:
+            h = float(self.cfg.get("graph_h") or 24)
+        except (TypeError, ValueError):
+            h = 24
+        return min(max(h, GRAPH_MIN), GRAPH_MAX)
+
+    def _layout_full(self, live=False):
         p, s = self.panel, self.s
         pad = int(10 * s)
-        W = int(WIDTH * s)
+        W = int(self._width() * s)
         inner = W - 2 * pad
+        p.cv.itemconfigure(self.banner.id, width=W - int(36 * s))
+        p.cv.itemconfigure(self.status.id, width=W - int(20 * s))
+        p.cv.itemconfigure(self.min_btn, width=max(1, round(1.5 * s)))
         y = int(9 * s)
         self.brand.place(pad, y)
         self.close_btn.place(W - pad - measure(F_TITLE, "✕"), y)
@@ -801,7 +879,7 @@ class CustodiaWidget:
         p.cv.coords(self.min_btn, mx1 - icon, cy, mx1, cy)
         p.zone("minimize", (mx1 - icon - 4, cb[1] - 4, mx1 + 4, cb[3] + 4),
                lambda e: self.toggle_compact(True), [(self.min_btn, DIM, TEXT)])
-        self.more_btn.place(mx1 - icon - int(10 * s) - measure((FONT, 11), "⋯"), y - int(3 * s))
+        self.more_btn.place(mx1 - icon - int(10 * s) - measure(F_MORE, "⋯"), y - int(3 * s))
         mb = self.more_btn.bbox()
         p.zone("close", (cb[0] - 4, cb[1] - 4, cb[2] + 4, cb[3] + 4),
                lambda e: self.close_clicked(), [(self.close_btn, DIM, TEXT)])
@@ -859,7 +937,91 @@ class CustodiaWidget:
         sb = self.status.bbox()
         p.zone("status", sb, lambda e: self._toggle_popup("history"))
         y = max(y + linespace(F_SMALL), sb[3]) + int(10 * s)
-        p.resize(W, y)
+        # grip: lines across the bottom-right corner
+        g = int(3 * s)
+        for i, line in enumerate(self.grip_lines):
+            d = int((3 + 3.5 * i) * s)
+            p.cv.coords(line, W - g - d, y - g, W - g, y - g - d)
+            p.cv.itemconfigure(line, width=max(1, round(1.1 * s)))
+        p.set_grip((W - int(16 * s), y - int(16 * s), W, y), self._grip_start, self._grip_drag,
+                   self._grip_end)
+        p.resize(W, y, live=live)
+
+    # ---------- resizing (corner grip) and size (Ctrl/Cmd + scroll) ----------
+    def _grip_start(self):
+        if self.popup:
+            self.popup.close()
+        self._resize_start = (self._width(), self._graph_h())
+
+    def _grip_drag(self, dx, dy):
+        if not self._resize_start:
+            return
+        w0, g0 = self._resize_start
+        s = self.s
+        width = round(min(max(w0 + dx / s, WIDTH_MIN), WIDTH_MAX))
+        # extra height goes to the four graphs
+        graph_h = round(min(max(g0 + dy / s / 4, GRAPH_MIN), GRAPH_MAX))
+        if (width, graph_h) == (self._width(), self._graph_h()):
+            return
+        self.cfg["width"], self.cfg["graph_h"] = width, graph_h
+        for row in self.rows.values():
+            row.rescale(s, graph_h)
+        self._layout_full(live=True)
+
+    def _grip_end(self):
+        self._resize_start = None
+        config.save(self.cfg)
+        self.panel.glass.refresh(force=True)
+
+    def _on_zoom_wheel(self, e):
+        if e.delta:
+            self._zoom_step(1 if e.delta > 0 else -1)
+
+    def _zoom_step(self, direction):
+        self.set_zoom(round(self.zoom * (1.06 if direction > 0 else 1 / 1.06), 3), save_later=True)
+
+    def set_zoom(self, zoom, save_later=False):
+        zoom = min(max(float(zoom), ZOOM_MIN), ZOOM_MAX)
+        if abs(zoom - self.zoom) < 1e-3:
+            return
+        if self.popup:
+            self.popup.close()
+        # keep the right edge where it is, as compact mode does
+        right = self.root.winfo_x() + self.root.winfo_width()
+        self.zoom = self.cfg["zoom"] = zoom
+        self.s = s = self.base_s * zoom
+        _scale_fonts(self.root, zoom)
+        self.panel.set_scale(s)
+        for row in self.rows.values():
+            row.rescale(s, self._graph_h())
+        self._apply_layout()
+        self.root.update_idletasks()
+        self.root.geometry(f"+{max(0, right - self.root.winfo_reqwidth())}+{self.root.winfo_y()}")
+        self.panel.glass.refresh(force=True)
+        try:
+            self.size_var.set(zoom)
+        except (AttributeError, tk.TclError):
+            pass
+        if save_later:       # scrolling: save once it settles
+            if self._zoom_save is not None:
+                self.root.after_cancel(self._zoom_save)
+            self._zoom_save = self.root.after(600, self._save_drag_pos)
+        else:
+            self._save_drag_pos()
+
+    def _save_drag_pos(self):
+        self._zoom_save = None
+        self._on_drag_end()
+
+    def _reset_size(self):
+        self.cfg["width"], self.cfg["graph_h"] = WIDTH, 24
+        for row in self.rows.values():
+            row.rescale(self.s, 24)
+        if self.zoom != 1.0:
+            self.set_zoom(1.0)
+        else:
+            self._apply_layout()
+            self._save_drag_pos()
 
     def _build_compact(self):
         p, s = self.panel, self.s
@@ -875,7 +1037,7 @@ class CustodiaWidget:
             self.c_names[key], self.c_values[key] = n, v
         self.c_shield = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
         self.c_shield.config(text="●")
-        self.c_more = p.text((FONT, 11), DIM, anchor="sw", tags=tags)
+        self.c_more = p.text(F_MORE, DIM, anchor="sw", tags=tags)
         self.c_more.config(text="⋯")
         self.c_close = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
         self.c_close.config(text="✕")
@@ -885,6 +1047,8 @@ class CustodiaWidget:
 
     def _layout_compact(self):
         p, s = self.panel, self.s
+        p.set_grip(None)
+        p.cv.itemconfigure(self.c_expand, width=max(1, round(1.3 * s)))
         pad = int(11 * s)
         lh = linespace(F_COMPACT)
         yb = int(8 * s) + lh

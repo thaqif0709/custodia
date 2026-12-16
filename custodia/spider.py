@@ -205,7 +205,7 @@ ANT_BASE = (3.0, 9.6)
 class Spider:
     def __init__(self, app, scale: float = 1.0, topmost: bool = True, x=None, direction=None):
         self.app = app
-        self.k = app.s * scale * 1.12      # model units are a little under a pixel
+        self.k = app.base_s * scale * 1.12      # model units are a little under a pixel
         k = self.k
         self.W = self.H = int(176 * k)
         self.topmost = bool(topmost)
