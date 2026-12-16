@@ -56,13 +56,12 @@ F_SMALL_B = (FONT, 8, "bold")
 F_ROW = (FONT, 9)
 F_ROW_B = (FONT, 9, "bold")
 F_COMPACT = (FONT, 9, "bold")
-F_MORE = (FONT, 11)
 # point size and weight of each font above; _scale_fonts turns them into named fonts that
 # follow the widget's size setting
 _FONT_PT = {"F_TITLE": (9, "bold"), "F_HINT": (7, "normal"), "F_VALUE": (11, "bold"),
             "F_EXTRA": (8, "bold"), "F_DETAIL": (8, "normal"), "F_SMALL": (8, "normal"),
             "F_SMALL_B": (8, "bold"), "F_ROW": (9, "normal"), "F_ROW_B": (9, "bold"),
-            "F_COMPACT": (9, "bold"), "F_MORE": (11, "normal")}
+            "F_COMPACT": (9, "bold")}
 ZOOM_MIN, ZOOM_MAX = 0.75, 2.0
 WIDTH_MIN, WIDTH_MAX = 210, 560          # widget width at 100% size
 GRAPH_MIN, GRAPH_MAX = 16, 150           # graph height at 100% size
@@ -575,6 +574,50 @@ class HistoryPopup:
         TopAppsPopup.close(self)
 
 
+class Dots:
+    """The "more" button: three drawn dots, so it lines up the same in every font."""
+
+    def __init__(self, cv, fill, tags=()):
+        self.cv, self.fill, self.tags = cv, fill, tags
+        self.ids, self.kind = [], None
+        self.box = (0, 0, 0, 0)
+
+    @staticmethod
+    def _size(s):
+        return max(2, round(2.6 * s)), max(4, round(4.4 * s))      # dot, spacing
+
+    def place(self, x, cy, s):
+        """Left edge x, centred on the line cy."""
+        d, gap = self._size(s)
+        # tiny canvas ovals come out lumpy: whole-pixel squares look round at that size
+        kind = "rectangle" if d <= 3 else "oval"
+        if kind != self.kind:
+            state = self.cv.itemcget(self.ids[0], "state") if self.ids else "normal"
+            for item in self.ids:
+                self.cv.delete(item)
+            make = self.cv.create_rectangle if kind == "rectangle" else self.cv.create_oval
+            self.ids = [make(0, 0, 1, 1, fill=self.fill, outline="", tags=self.tags, state=state)
+                        for _ in range(3)]
+            self.kind = kind
+        x, y0 = int(round(x)), int(round(cy - d / 2))
+        for i, item in enumerate(self.ids):
+            self.cv.coords(item, x + i * gap, y0, x + i * gap + d, y0 + d)
+        self.box = (x, y0, x + 2 * gap + d, y0 + d)
+
+    def width(self, s):
+        d, gap = self._size(s)
+        return 2 * gap + d
+
+    def config(self, fg=None, **_ignored):
+        if fg is not None:
+            self.fill = fg
+            for item in self.ids:
+                self.cv.itemconfigure(item, fill=fg)
+
+    def bbox(self):
+        return self.box
+
+
 class CustodiaWidget:
     def __init__(self, cfg=None, warm=None):
         _enable_dpi_awareness()
@@ -645,8 +688,7 @@ class CustodiaWidget:
         # Header
         self.brand = p.text(F_TITLE, TEXT, tags=full)
         self.brand.config(text="◆ CUSTODIA")
-        self.more_btn = p.text(F_MORE, DIM, tags=full)
-        self.more_btn.config(text="⋯")
+        self.more_btn = Dots(p.cv, DIM, tags=full)
         self.close_btn = p.text(F_TITLE, DIM, tags=full)
         self.close_btn.config(text="✕")
         lw = max(1, round(1.5 * self.s))
@@ -887,8 +929,9 @@ class CustodiaWidget:
         p.cv.coords(self.min_btn, mx1 - icon, cy, mx1, cy)
         p.zone("minimize", (mx1 - icon - 4, cb[1] - 4, mx1 + 4, cb[3] + 4),
                lambda e: self.toggle_compact(True), [(self.min_btn, DIM, TEXT)])
-        self.more_btn.place(mx1 - icon - int(10 * s) - measure(F_MORE, "⋯"), y - int(3 * s))
+        self.more_btn.place(mx1 - icon - int(10 * s) - self.more_btn.width(s), cy, s)
         mb = self.more_btn.bbox()
+        mb = (mb[0], cb[1], mb[2], cb[3])       # click area as tall as the other buttons
         p.zone("close", (cb[0] - 4, cb[1] - 4, cb[2] + 4, cb[3] + 4),
                lambda e: self.close_clicked(), [(self.close_btn, DIM, TEXT)])
         p.zone("more", (mb[0] - 4, mb[1] - 2, mb[2] + 4, mb[3] + 2), self._show_menu,
@@ -1045,8 +1088,7 @@ class CustodiaWidget:
             self.c_names[key], self.c_values[key] = n, v
         self.c_shield = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
         self.c_shield.config(text="●")
-        self.c_more = p.text(F_MORE, DIM, anchor="sw", tags=tags)
-        self.c_more.config(text="⋯")
+        self.c_more = Dots(p.cv, DIM, tags=tags)
         self.c_close = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
         self.c_close.config(text="✕")
         # expand: back to the full widget (a small square, like a "restore" button)
@@ -1078,9 +1120,9 @@ class CustodiaWidget:
         p.zone("c_shield", (sb[0] - 3, sb[1] - 3, sb[2] + 3, sb[3] + 3),
                lambda e: scanner.open_windows_security())
         x = sb[2] + int(8 * s)
-        self.c_more.place(x, yb + int(1 * s))
+        self.c_more.place(x, yb - lh // 2, s)
         mb = self.c_more.bbox()
-        p.zone("c_more", (mb[0] - 3, mb[1], mb[2] + 3, mb[3]), self._show_menu,
+        p.zone("c_more", (mb[0] - 3, yb - lh, mb[2] + 3, yb), self._show_menu,
                [(self.c_more, DIM, TEXT)])
         x = mb[2] + int(9 * s)
         icon = int(8 * s)
