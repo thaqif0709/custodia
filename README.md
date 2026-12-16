@@ -4,9 +4,15 @@ A small always-on-top desktop widget for Windows 10/11 and macOS that shows **CP
 usage** and runs **virus/malware scans**: with the Microsoft Defender engine already built into
 Windows, or with the free ClamAV engine on a Mac (see [Mac](#mac)).
 
-Downloads (latest build): [Custodia.exe](https://github.com/thaqif0709/custodia/releases/download/latest-build/Custodia.exe)
-for Windows, [Custodia-macOS.zip](https://github.com/thaqif0709/custodia/releases/download/latest-build/Custodia-macOS.zip)
-for Apple Silicon Macs.
+Downloads (stable): [Custodia.exe](https://github.com/thaqif0709/custodia/releases/latest/download/Custodia.exe)
+for Windows, [Custodia-macOS.zip](https://github.com/thaqif0709/custodia/releases/latest/download/Custodia-macOS.zip)
+for Apple Silicon Macs. Once installed, Custodia updates itself: a banner (and the ⋯ menu)
+offers each new release. **Get test builds** in the ⋯ menu switches to the
+[latest build](https://github.com/thaqif0709/custodia/releases/tag/latest-build), rebuilt on
+every change.
+
+**Releasing:** raise `__version__` in `custodia/__init__.py`, push, then run the **Release**
+workflow (Actions tab). It builds both apps and publishes them as release `vX.Y.Z`.
 
 ![layout](docs/widget.png)
 
@@ -79,7 +85,7 @@ a few differences:
   it without the *"Custodia" Not Opened* prompt:
 
   ```bash
-  curl -fsSL https://github.com/thaqif0709/custodia/releases/download/latest-build/install-mac.sh | bash
+  curl -fsSL https://github.com/thaqif0709/custodia/releases/latest/download/install-mac.sh | bash
   ```
 
   Or download `Custodia-macOS.zip`, unzip it and drag Custodia to Applications. The app isn't
