@@ -881,5 +881,12 @@ def run(cfg, tasks):
                 root.destroy()
             except Exception:
                 pass
+        # The frame callback refers to itself and to the window, so the splash's Tk interpreter
+        # sits in a reference cycle. Left alone, Python's garbage collector frees it whenever it
+        # next runs, often on a worker thread, and Tcl aborts the app when an interpreter is
+        # deleted from a thread other than the one that made it. Break the cycle and free it here.
+        root = cv = painter = photo = state = frame = item = None
+        import gc
+        gc.collect()
     done.wait(MAX_WAIT)
     return results
