@@ -17,9 +17,12 @@ def _target_class():
 
         class CustodiaMenuTarget(NSObject):
             def menuAction_(self, sender):
-                owner = getattr(self, "owner", None)
-                if owner is not None:
-                    owner._chosen(int(sender.tag()))
+                try:
+                    owner = getattr(self, "owner", None)
+                    if owner is not None:
+                        owner._chosen(int(sender.tag()))
+                except Exception:
+                    pass
 
         _Target = CustodiaMenuTarget
     return _Target

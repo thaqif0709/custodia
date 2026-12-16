@@ -122,7 +122,8 @@ jobs:
           time.sleep(0.6); key(36)   # Return
           "
           sleep 2; screencapture -x shots/mac-2-compact.png
-          pgrep -fl Custodia || (echo "Custodia is not running" && exit 1)
+          pgrep -fl Custodia || (echo "Custodia is not running"; echo "--- app log"; cat app.log;
+            for f in ~/Library/Logs/DiagnosticReports/Custodia*; do echo "--- $f"; head -c 6000 "$f"; done; exit 1)
           pkill -f Custodia.app || true; sleep 2
           cat ~/"Library/Application Support/Custodia/splash-error.log" || echo "no splash error"
           echo "--- app log"; cat app.log || true
