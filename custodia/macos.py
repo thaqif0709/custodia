@@ -184,6 +184,30 @@ def blur_style(win, dark=True) -> None:
         pass
 
 
+_TINT = {}
+
+
+def blur_tint(win, rgb, alpha) -> None:
+    """Colour the system blur behind a window (Tk can't: it drops half-transparent image
+    pixels in see-through windows, so a tint drawn by the app never shows)."""
+    ev = _BLUR.get(win.title()) if AppKit is not None else None
+    if ev is None:
+        return
+    try:
+        view = _TINT.get(win.title())
+        if view is None or view.superview() is None:
+            view = AppKit.NSView.alloc().initWithFrame_(ev.bounds())
+            view.setAutoresizingMask_(2 | 16)
+            view.setWantsLayer_(True)
+            ev.addSubview_(view)
+            _TINT[win.title()] = view
+        r, g, b = (c / 255.0 for c in rgb)
+        col = AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, float(alpha))
+        view.layer().setBackgroundColor_(col.CGColor())
+    except Exception:
+        pass
+
+
 def blur_radius(win, radius) -> None:
     ev = _BLUR.get(win.title()) if AppKit is not None else None
     if ev is not None:

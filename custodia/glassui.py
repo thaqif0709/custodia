@@ -343,6 +343,7 @@ class Glass:
             self._last_key = key
             if see_through:
                 macos.blur_style(self.win, _dark_tint())
+                macos.blur_tint(self.win, TINT, min(0.92, TINT_ALPHA * 0.8))
             img = frost_over_blur(w, h, self.s) if see_through else frost(None, w, h, self.s)
             img = rounded(img, int(CORNER_PX * self.s))
             self._photo = ImageTk.PhotoImage(img, master=self.cv)
