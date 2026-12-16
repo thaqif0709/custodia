@@ -31,7 +31,8 @@ import tkinter as tk
 from custodia import macos
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, DUST, FONT, FPS_MS, GRAVITY, KEY,
                              SHADOW, TEXT, _circle, _ellipse, _lerp, _rect, _rotate, _smooth, _taper,
-                             area_at, fullscreen_app_running, work_area)
+                             area_at, fullscreen_app_running, Hover,
+                             work_area)
 
 OUT = "#3a2c22"            # warm dark outline
 FUR = "#dbbd94"            # fluffy fawn coat
@@ -224,8 +225,7 @@ class Cat:
         if sys.platform == "darwin":
             self.c.bind("<Button-2>", app._show_menu)
         self.win.after(400, lambda: macos.float_everywhere(self.win))
-        self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
-        self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
+        self._hover_check = Hover()      # self.hover is updated every frame
 
         self.left, self.top, self.right, self.bottom = work_area(app.root)
         self.wy = float(self.bottom)     # screen y of the window's bottom edge
@@ -647,6 +647,7 @@ class Cat:
     def _step(self, now):
         dt = min(max(now - self._last, 0.0), 0.1)
         self._last = now
+        self.hover = not self.hidden and self._hover_check(self.c, now)
 
         if now >= self._next_fs_check:
             self._next_fs_check = now + 2.0

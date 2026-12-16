@@ -154,6 +154,34 @@ def area_at(root, x, y):
     return min(areas, key=gap)
 
 
+HOVER_REST = 3.0   # a pointer resting on a character this long stops counting as hovering
+
+
+class Hover:
+    """Is the mouse pointer on the character? Asked every frame instead of using
+    enter/leave events, which macOS doesn't send reliably to a menu-bar app's windows.
+    A pointer left resting (or that the character walked under) stops counting after
+    HOVER_REST seconds, so a character never waits under an idle mouse forever."""
+
+    def __init__(self):
+        self.last = None
+        self.moved = -1e9
+
+    def __call__(self, cv, now) -> bool:
+        try:
+            px, py = cv.winfo_pointerxy()
+            if (px, py) != self.last:
+                self.last, self.moved = (px, py), now
+            if now - self.moved > HOVER_REST:
+                return False
+            x, y = px - cv.winfo_rootx(), py - cv.winfo_rooty()
+            if not (0 <= x < cv.winfo_width() and 0 <= y < cv.winfo_height()):
+                return False
+            return bool(cv.find_overlapping(x - 1, y - 1, x + 1, y + 1))
+        except tk.TclError:
+            return False
+
+
 def fullscreen_app_running() -> bool:
     """True while a game, video or presentation is full screen (then we hide)."""
     if sys.platform == "darwin":
@@ -334,8 +362,7 @@ class Mascot:
         if sys.platform == "darwin":
             self.c.bind("<Button-2>", app._show_menu)
         self.win.after(400, lambda: macos.float_everywhere(self.win))
-        self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
-        self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
+        self._hover_check = Hover()      # self.hover is updated every frame
 
         self.left, self.top, self.right, self.bottom = work_area(app.root)
         self.wy = float(self.bottom)     # screen y of the window's bottom edge
@@ -717,6 +744,7 @@ class Mascot:
         now = time.monotonic()
         dt = min(now - self._last, 0.1)
         self._last = now
+        self.hover = not self.hidden and self._hover_check(self.c, now)
 
         if now >= self._next_fs_check:
             self._next_fs_check = now + 2.0

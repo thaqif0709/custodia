@@ -27,7 +27,8 @@ import tkinter as tk
 
 from custodia import macos
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, FONT, FPS_MS, GRAVITY, KEY,
-                             TEXT, area_at, fullscreen_app_running, work_area)
+                             TEXT, area_at, fullscreen_app_running, Hover,
+                             work_area)
 
 # ---- palette: gunmetal armour, cyan neon, hot-pink optics ----
 OUT = "#0a0c10"
@@ -228,8 +229,7 @@ class Spider:
         if sys.platform == "darwin":
             self.c.bind("<Button-2>", app._show_menu)
         self.win.after(400, lambda: macos.float_everywhere(self.win))
-        self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
-        self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
+        self._hover_check = Hover()      # self.hover is updated every frame
 
         self._set_area(work_area(app.root))
         lo, hi = 50 * k, max(self.pw - 50 * k, 51 * k)
@@ -977,6 +977,7 @@ class Spider:
         dt = min(now - self._last, 0.1)
         self._last = now
         k = self.k
+        self.hover = not self.hidden and self._hover_check(self.c, now)
 
         if now >= self._next_fs_check:
             self._next_fs_check = now + 2.0
