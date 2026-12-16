@@ -89,6 +89,71 @@ def work_area(root):
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 40
 
 
+def _win_screen_areas():
+    """Work areas of every monitor on Windows, the primary first."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    proc_t = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC,
+                                ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    user32 = ctypes.windll.user32
+    out = []
+
+    def found(hmon, _hdc, _rect, _data):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            r = info.rcWork
+            item = (r.left, r.top, r.right, r.bottom)
+            if info.dwFlags & 1:            # MONITORINFOF_PRIMARY
+                out.insert(0, item)
+            else:
+                out.append(item)
+        return 1
+
+    user32.EnumDisplayMonitors(None, None, proc_t(found), 0)
+    return out
+
+
+_AREAS = {"t": -10.0, "list": []}
+
+
+def screen_areas(root):
+    """Work area of every display, (left, top, right, bottom) each, the main one first.
+    Cached for a few seconds, so a plugged-in monitor shows up quickly."""
+    now = time.monotonic()
+    if now - _AREAS["t"] > 3.0 or not _AREAS["list"]:
+        areas = None
+        try:
+            if sys.platform == "win32":
+                areas = _win_screen_areas()
+            elif sys.platform == "darwin":
+                areas = macos.screen_areas()
+        except Exception:
+            areas = None
+        _AREAS["list"] = areas or [work_area(root)]
+        _AREAS["t"] = now
+    return _AREAS["list"]
+
+
+def area_at(root, x, y):
+    """The work area of the display under (x, y), or of the nearest one."""
+    areas = screen_areas(root)
+    for a in areas:
+        if a[0] <= x < a[2] and a[1] <= y < a[3]:
+            return a
+
+    def gap(a):
+        dx = max(a[0] - x, 0, x - a[2])
+        dy = max(a[1] - y, 0, y - a[3])
+        return dx * dx + dy * dy
+    return min(areas, key=gap)
+
+
 def fullscreen_app_running() -> bool:
     """True while a game, video or presentation is full screen (then we hide)."""
     if sys.platform == "darwin":
@@ -478,6 +543,8 @@ class Mascot:
         """Keep the grab point under the cursor; it slides to the scruff just after pickup."""
         if self.mode != "held":
             return
+        # carried onto another display: walk and land on that one
+        self.left, self.top, self.right, self.bottom = area_at(self.app.root, *self._cursor)
         w = _smooth((now - self.drag_t0) / 0.3)
         sx, sy = self._scruff(now)
         gx, gy = _lerp(self.grab[0], sx, w), _lerp(self.grab[1], sy, w)

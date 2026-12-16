@@ -31,7 +31,7 @@ import tkinter as tk
 from custodia import macos
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, DUST, FONT, FPS_MS, GRAVITY, KEY,
                              SHADOW, TEXT, _circle, _ellipse, _lerp, _rect, _rotate, _smooth, _taper,
-                             fullscreen_app_running, work_area)
+                             area_at, fullscreen_app_running, work_area)
 
 OUT = "#3a2c22"            # warm dark outline
 FUR = "#dbbd94"            # fluffy fawn coat
@@ -469,6 +469,8 @@ class Cat:
         """Keep the grab point under the cursor; it slides to the collar just after pickup."""
         if self.mode != "held":
             return
+        # carried onto another display: walk and land on that one
+        self.left, self.top, self.right, self.bottom = area_at(self.app.root, *self._cursor)
         w = _smooth((now - self.drag_t0) / 0.3)
         sx, sy = self._scruff()
         gx, gy = _lerp(self.grab[0], sx, w), _lerp(self.grab[1], sy, w)

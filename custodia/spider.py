@@ -27,7 +27,7 @@ import tkinter as tk
 
 from custodia import macos
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, FONT, FPS_MS, GRAVITY, KEY,
-                             TEXT, fullscreen_app_running, work_area)
+                             TEXT, area_at, fullscreen_app_running, work_area)
 
 # ---- palette: gunmetal armour, cyan neon, hot-pink optics ----
 OUT = "#0a0c10"
@@ -231,12 +231,7 @@ class Spider:
         self.c.bind("<Enter>", lambda e: setattr(self, "hover", True))
         self.c.bind("<Leave>", lambda e: setattr(self, "hover", False))
 
-        self.left, self.top, self.right, self.bottom = work_area(app.root)
-        # the track it walks: the work area, a few pixels in so the foot tips show
-        m = 3 * k
-        self.L, self.T, self.R, self.B = self.left + m, self.top + m, self.right - m, self.bottom - m
-        self.pw, self.ph = max(self.R - self.L, 1.0), max(self.B - self.T, 1.0)
-        self.per = 2 * (self.pw + self.ph)
+        self._set_area(work_area(app.root))
         lo, hi = 50 * k, max(self.pw - 50 * k, 51 * k)
         self.s = (min(max(x - self.L, lo), hi) if x is not None
                   else random.uniform(lo, hi))      # distance round the track from bottom-left
@@ -739,11 +734,22 @@ class Spider:
         except tk.TclError:
             pass
 
+    def _set_area(self, area):
+        self.left, self.top, self.right, self.bottom = area
+        # the track it walks: the work area, a few pixels in so the foot tips show
+        m = 3 * self.k
+        self.L, self.T, self.R, self.B = self.left + m, self.top + m, self.right - m, self.bottom - m
+        self.pw, self.ph = max(self.R - self.L, 1.0), max(self.B - self.T, 1.0)
+        self.per = 2 * (self.pw + self.ph)
+
     def _follow(self, now):
         """Keep the grab point under the cursor; it slides to the scruff just after pickup."""
         if self.mode != "held":
             return
         k = self.k
+        area = area_at(self.app.root, *self._cursor)
+        if area != (self.left, self.top, self.right, self.bottom):
+            self._set_area(area)     # carried onto another display: it lives there now
         w = _smooth((now - self.drag_t0) / 0.3)
         self.pin_m = (_lerp(self.grab_m[0], SCRUFF[0], w), _lerp(self.grab_m[1], SCRUFF[1], w))
         self.pin_s = (min(max(self._cursor[0], self.left + 42 * k), self.right - 42 * k),

@@ -69,19 +69,32 @@ def float_everywhere(win, shadow=False) -> None:
         pass
 
 
-def work_area():
-    """(left, top, right, bottom) of the main screen without the menu bar and the Dock, in
-    Tk's top-left coordinates, or None."""
+def screen_areas():
+    """The work area (without the menu bar and the Dock) of every display, as
+    (left, top, right, bottom) in Tk's coordinates, the menu-bar display first; or None."""
     if AppKit is None:
         return None
     try:
-        screen = AppKit.NSScreen.mainScreen() or AppKit.NSScreen.screens()[0]
-        full, vis = screen.frame(), screen.visibleFrame()
-        top = full.size.height - (vis.origin.y + vis.size.height)
-        left = vis.origin.x - full.origin.x
-        return (int(left), int(top), int(left + vis.size.width), int(top + vis.size.height))
+        screens = AppKit.NSScreen.screens()
+        # Cocoa counts y upwards from the bottom of the menu-bar display; Tk counts down
+        # from its top
+        h0 = screens[0].frame().size.height
+        out = []
+        for screen in screens:
+            vis = screen.visibleFrame()
+            top = h0 - (vis.origin.y + vis.size.height)
+            out.append((int(vis.origin.x), int(top), int(vis.origin.x + vis.size.width),
+                        int(top + vis.size.height)))
+        return out or None
     except Exception:
         return None
+
+
+def work_area():
+    """(left, top, right, bottom) of the menu-bar display without the menu bar and the Dock,
+    in Tk's top-left coordinates, or None."""
+    areas = screen_areas()
+    return areas[0] if areas else None
 
 
 def mouse_button_down():
