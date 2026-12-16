@@ -69,9 +69,12 @@ off and the scan buttons will report an error: scan with that product instead.
 The Mac version has the same widget, characters, compact mode, scan history and themes, with
 a few differences:
 
-- **Install:** unzip `Custodia-macOS.zip` and drag Custodia to Applications. The app isn't
-  signed with an Apple Developer ID, so the first time, right-click it and choose **Open**
-  (or allow it under System Settings → Privacy & Security). It runs on Apple Silicon Macs.
+- **Install:** unzip `Custodia-macOS.zip` and drag Custodia to Applications. It runs on Apple
+  Silicon Macs. The app isn't signed with a paid Apple Developer ID, so the first time macOS
+  says *"Custodia" Not Opened*. Click **Done**, open System Settings → Privacy & Security,
+  scroll down to *"Custodia" was blocked*, click **Open Anyway** and confirm with your
+  password. After that it opens normally. (Or run
+  `xattr -dr com.apple.quarantine /Applications/Custodia.app` in Terminal once.)
 - **Scanning uses ClamAV.** macOS has no scanner other apps can drive (XProtect works on its
   own), so install the free, open-source ClamAV once with [Homebrew](https://brew.sh):
   `brew install clamav`. Custodia downloads the virus definitions itself the first time you
