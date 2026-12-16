@@ -1592,9 +1592,12 @@ class Spider:
                 c.create_polygon(pts, fill="", outline=NEON if u < 0.6 else NEON_DIM,
                                  width=max(1, k))
 
-        for lg in legs:
-            if not lg[0]:
-                draw_leg(*lg)
+        # near legs: the back pair now (the third over the fourth), the front pair after the
+        # sensor pod so they arch over it (the second over the first)
+        near = {lg[4]: lg for lg in legs if not lg[0]}
+        for pair in (3, 2):
+            if pair in near:
+                draw_leg(*near[pair])
 
         # sensor pod with the eye cluster
         blink = False
@@ -1629,6 +1632,10 @@ class Spider:
             poly(Hd(_circle(px + 0.3 * (1 - front), ly, lr * 0.3, 8)), LENS_DARK, outline="")
             poly(Hd(_circle(px + 0.9, ly + 1.2, 0.75, 6)), EYE_HOT, outline="")
         lens = Hd([(lx + 2.5, ly)])[0]
+
+        for pair in (0, 1):
+            if pair in near:
+                draw_leg(*near[pair])
 
         # soft shadow under the feet, on the floor only
         on_floor = mode not in FREE_MODES and abs(self.rot) < 0.2 and abs(self.oy - self.B) < 2 * k
