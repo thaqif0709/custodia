@@ -618,6 +618,64 @@ class Dots:
         return self.box
 
 
+# On a Mac the header gets the red / yellow / green buttons on the left, like every window there
+MAC_BUTTONS = macos.IS_MAC
+LIGHTS = {  # fill, edge, symbol
+    "close": ("#ff5f57", "#e14640", "#4d0000"),
+    "min": ("#febc2e", "#dfa123", "#985600"),
+    "zoom": ("#28c840", "#1fa934", "#006500"),
+}
+LIGHT_OFF = ("#5b5d63", "#4d4f55")
+
+
+class Lights:
+    """macOS-style window buttons: close (red), minimize to the compact bar (yellow),
+    expand back to the full widget (green). Buttons that do nothing here are grey."""
+
+    def __init__(self, cv, tags=()):
+        self.cv = cv
+        self.dot, self.sym, self.box = {}, {}, {}
+        for key in LIGHTS:
+            self.dot[key] = cv.create_oval(0, 0, 1, 1, tags=tags)
+            n = 1 if key == "min" else 2
+            self.sym[key] = [cv.create_line(0, 0, 1, 1, fill="", capstyle="round", tags=tags)
+                             for _ in range(n)]
+
+    def place(self, x, cy, s, enabled):
+        """Left edge x, centred on cy. Returns the right edge."""
+        d = max(9, round(11 * s))
+        gap = max(6, round(7 * s))
+        r = d / 2
+        lw = max(1, round(1.1 * s))
+        x, cy = int(round(x)), int(round(cy))
+        for i, key in enumerate(LIGHTS):
+            cx = x + r + i * (d + gap)
+            on = key in enabled
+            fill, edge = LIGHTS[key][:2] if on else LIGHT_OFF
+            self.cv.coords(self.dot[key], cx - r, cy - r, cx + r, cy + r)
+            self.cv.itemconfigure(self.dot[key], fill=fill, outline=edge, width=1)
+            a = d * 0.24
+            if key == "close":
+                segs = [(cx - a, cy - a, cx + a, cy + a), (cx - a, cy + a, cx + a, cy - a)]
+            elif key == "min":
+                segs = [(cx - a * 1.2, cy, cx + a * 1.2, cy)]
+            else:
+                segs = [(cx - a * 1.2, cy, cx + a * 1.2, cy), (cx, cy - a * 1.2, cx, cy + a * 1.2)]
+            for item, seg in zip(self.sym[key], segs):
+                self.cv.coords(item, *seg)
+                self.cv.itemconfigure(item, width=lw, fill="")
+            self.box[key] = (int(cx - r), int(cy - r), int(cx + r), int(cy + r))
+        return x + 3 * d + 2 * gap
+
+    def hover(self, enabled):
+        """Hover list for GlassPanel.zone: every enabled button shows its symbol."""
+        return [(item, "", LIGHTS[key][2]) for key in enabled for item in self.sym[key]]
+
+    def zone_box(self, key, pad):
+        b = self.box[key]
+        return (b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
+
+
 class CustodiaWidget:
     def __init__(self, cfg=None, warm=None):
         _enable_dpi_awareness()
@@ -687,14 +745,17 @@ class CustodiaWidget:
 
         # Header
         self.brand = p.text(F_TITLE, TEXT, tags=full)
-        self.brand.config(text="◆ CUSTODIA")
+        self.brand.config(text="CUSTODIA" if MAC_BUTTONS else "◆ CUSTODIA")
         self.more_btn = Dots(p.cv, DIM, tags=full)
-        self.close_btn = p.text(F_TITLE, DIM, tags=full)
+        # Windows-style buttons on the right; on a Mac, Lights on the left instead
+        win_tags = ("unused",) if MAC_BUTTONS else full
+        self.close_btn = p.text(F_TITLE, DIM, tags=win_tags)
         self.close_btn.config(text="✕")
         lw = max(1, round(1.5 * self.s))
         # minimize: shrink to the one-line compact bar (drawn, so it looks the same in any font)
         self.min_btn = p.cv.create_line(0, 0, 1, 0, fill=DIM, width=lw, capstyle="round",
-                                        tags=full)
+                                        tags=win_tags)
+        self.lights = Lights(p.cv, tags=full) if MAC_BUTTONS else None
 
         # Alert banner (hidden until needed)
         self.banner_rect = round_rect(p.cv, 0, 0, 1, 1, int(6 * s), fill=BANNER_BG,
@@ -920,6 +981,31 @@ class CustodiaWidget:
         p.cv.itemconfigure(self.status.id, width=W - int(20 * s))
         p.cv.itemconfigure(self.min_btn, width=max(1, round(1.5 * s)))
         y = int(9 * s)
+        if MAC_BUTTONS:
+            self._header_mac(pad, y, W)
+        else:
+            self._header_windows(pad, y, W)
+        y += linespace(F_TITLE) + int(7 * s)
+        self._layout_body(pad, y, W, inner, live)
+
+    def _header_mac(self, pad, y, W):
+        p, s = self.panel, self.s
+        self.brand.place(pad, y)
+        bb = self.brand.bbox()
+        cy = (bb[1] + bb[3]) // 2
+        on = ("close", "min")
+        right = self.lights.place(pad, cy, s, on)
+        self.brand.place(right + int(9 * s), y)
+        hov = self.lights.hover(on)
+        p.zone("close", self.lights.zone_box("close", 3), lambda e: self.close_clicked(), hov)
+        p.zone("minimize", self.lights.zone_box("min", 3), lambda e: self.toggle_compact(True), hov)
+        self.more_btn.place(W - pad - self.more_btn.width(s), cy, s)
+        mb = self.more_btn.bbox()
+        p.zone("more", (mb[0] - 4, bb[1] - 2, mb[2] + 4, bb[3] + 2), self._show_menu,
+               [(self.more_btn, DIM, TEXT)])
+
+    def _header_windows(self, pad, y, W):
+        p, s = self.panel, self.s
         self.brand.place(pad, y)
         self.close_btn.place(W - pad - measure(F_TITLE, "✕"), y)
         cb = self.close_btn.bbox()
@@ -936,7 +1022,9 @@ class CustodiaWidget:
                lambda e: self.close_clicked(), [(self.close_btn, DIM, TEXT)])
         p.zone("more", (mb[0] - 4, mb[1] - 2, mb[2] + 4, mb[3] + 2), self._show_menu,
                [(self.more_btn, DIM, TEXT)])
-        y += linespace(F_TITLE) + int(7 * s)
+
+    def _layout_body(self, pad, y, W, inner, live):
+        p, s = self.panel, self.s
 
         if self.banner_visible:
             self.banner.place(pad + int(6 * s), y + int(4 * s))
@@ -1077,7 +1165,9 @@ class CustodiaWidget:
     def _build_compact(self):
         p, s = self.panel, self.s
         tags = ("compact",)
-        self.c_brand = p.text(F_TITLE, TEXT, anchor="sw", tags=tags)
+        win_tags = ("unused",) if MAC_BUTTONS else tags
+        self.c_lights = Lights(p.cv, tags=tags) if MAC_BUTTONS else None
+        self.c_brand = p.text(F_TITLE, TEXT, anchor="sw", tags=win_tags)
         self.c_brand.config(text="◆")
         self.c_names, self.c_values = {}, {}
         for key in ("CPU", "RAM", "GPU", "NET"):
@@ -1089,11 +1179,13 @@ class CustodiaWidget:
         self.c_shield = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
         self.c_shield.config(text="●")
         self.c_more = Dots(p.cv, DIM, tags=tags)
-        self.c_close = p.text(F_TITLE, DIM, anchor="sw", tags=tags)
+        self.c_close = p.text(F_TITLE, DIM, anchor="sw", tags=win_tags)
         self.c_close.config(text="✕")
         # expand: back to the full widget (a small square, like a "restore" button)
         self.c_expand = p.cv.create_line(0, 0, 1, 0, fill=DIM, width=max(1, round(1.3 * s)),
-                                         joinstyle="miter", tags=tags)
+                                         joinstyle="miter", tags=win_tags)
+        if MAC_BUTTONS:
+            p.cv.itemconfigure("unused", state="hidden")
 
     def _layout_compact(self):
         p, s = self.panel, self.s
@@ -1103,8 +1195,16 @@ class CustodiaWidget:
         lh = linespace(F_COMPACT)
         yb = int(8 * s) + lh
         x = pad
-        self.c_brand.place(x, yb)
-        x = self.c_brand.bbox()[2] + int(9 * s)
+        if MAC_BUTTONS:
+            on = ("close", "zoom")
+            x = self.c_lights.place(pad, yb - lh // 2, s, on) + int(11 * s)
+            hov = self.c_lights.hover(on)
+            p.zone("c_close", self.c_lights.zone_box("close", 3), lambda e: self.close_clicked(), hov)
+            p.zone("c_expand", self.c_lights.zone_box("zoom", 3),
+                   lambda e: self.toggle_compact(False), hov)
+        else:
+            self.c_brand.place(x, yb)
+            x = self.c_brand.bbox()[2] + int(9 * s)
         for key in ("CPU", "RAM", "GPU", "NET"):
             x_start = x
             self.c_names[key].place(x, yb - int(1 * s))
@@ -1124,6 +1224,9 @@ class CustodiaWidget:
         mb = self.c_more.bbox()
         p.zone("c_more", (mb[0] - 3, yb - lh, mb[2] + 3, yb), self._show_menu,
                [(self.c_more, DIM, TEXT)])
+        if MAC_BUTTONS:
+            p.resize(mb[2] + pad, yb + int(9 * s))
+            return
         x = mb[2] + int(9 * s)
         icon = int(8 * s)
         cy = yb - lh // 2
