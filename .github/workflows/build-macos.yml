@@ -69,6 +69,7 @@ jobs:
           mkdir -p shots
           python tools/mac_silk_test.py
           python tools/mac_silk_test.py --not-on-top
+          rm -f "$HOME/Library/Application Support/Custodia/config.json"   # back to defaults
       - name: Build app
         run: |
           python tools/stamp_build.py testing ${{ github.sha }}
