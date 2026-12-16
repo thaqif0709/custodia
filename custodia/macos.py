@@ -25,6 +25,53 @@ def setup_tk(root) -> None:
         root.tk.call("tk", "scaling", 96.0 / 72.0)
     except Exception:
         pass
+    guard_menu_notifications()
+
+
+_MENU_GUARD = []
+
+
+def guard_menu_notifications() -> None:
+    """Tk listens for every menu in the app opening and closing and treats each one as a Tk
+    menu. The ⋯ menu and the menu-bar icon's menu are plain Cocoa menus, so when one closed Tk
+    read garbage and the app crashed. Take Tk's listeners off and pass on only Tk's own menus."""
+    if not IS_MAC or AppKit is None:
+        return
+    try:
+        import objc
+        from Foundation import NSObject
+        tk_menu = objc.lookUpClass("TKMenu")
+        app = AppKit.NSApp()
+        nc = AppKit.NSNotificationCenter.defaultCenter()
+        begin = AppKit.NSMenuDidBeginTrackingNotification
+        end = AppKit.NSMenuDidEndTrackingNotification
+        # each new Tk interpreter may sign Tk up again, so take it off every time
+        nc.removeObserver_name_object_(app, begin, None)
+        nc.removeObserver_name_object_(app, end, None)
+        if _MENU_GUARD:
+            return
+
+        class CustodiaMenuGuard(NSObject):
+            def began_(self, note):
+                try:
+                    if note.object().isKindOfClass_(tk_menu) and app.respondsToSelector_("menuBeginTracking:"):
+                        app.menuBeginTracking_(note)
+                except Exception:
+                    pass
+
+            def ended_(self, note):
+                try:
+                    if note.object().isKindOfClass_(tk_menu) and app.respondsToSelector_("menuEndTracking:"):
+                        app.menuEndTracking_(note)
+                except Exception:
+                    pass
+
+        guard = CustodiaMenuGuard.alloc().init()
+        nc.addObserver_selector_name_object_(guard, "began:", begin, None)
+        nc.addObserver_selector_name_object_(guard, "ended:", end, None)
+        _MENU_GUARD.append(guard)
+    except Exception:
+        pass
 
 
 def make_transparent(win, *widgets) -> None:
