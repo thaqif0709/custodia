@@ -12,7 +12,7 @@ DEFAULTS = {
     "interval_ms": 1000,
     "compact": False,
     "width": 248,           # widget width at 100% size (the corner grip changes it)
-    "graph_h": 24,          # graph height at 100% size (the corner grip changes it)
+    "height": None,         # widget height at 100% size; None fits everything (corner grip)
     "zoom": 1.0,            # widget size: text and everything (Ctrl/Cmd + scroll)
     "glass": True,          # frosted-glass backgrounds (hides Custodia from screen capture)
     "tray": True,

@@ -189,16 +189,30 @@ class MetricRow:
         self.w = 10
         self._max_px = int((WIDTH - 24) * s)
         self._detail = ""
+        self.shown = True
+        self.show_graph = True
 
     def rescale(self, s, graph_h=24):
-        """After the widget's size or graph height changed (fonts already resized)."""
+        """After the widget's size changed (fonts already resized)."""
         self.s = s
         self.gh = int(graph_h * s) if self.graph else 0
         self.l1 = linespace(F_VALUE)
         self.l2 = linespace(F_DETAIL)
 
+    def set_visible(self, on):
+        """Hide or show the whole row (the widget is too short for it)."""
+        self.shown = bool(on)
+        state = "normal" if on else "hidden"
+        for t in (self.title, self.hint, self.value, self.extra, self.detail):
+            if t is not None:
+                self.cv.itemconfigure(t.id, state=state)
+        self._draw()
+
+    def height_with(self, show_graph, gh):
+        return self.l1 + self.l2 + ((int(2 * self.s) + gh) if (self.graph and show_graph) else 0)
+
     def height(self):
-        return self.l1 + self.l2 + ((int(2 * self.s) + self.gh) if self.graph else 0)
+        return self.height_with(self.show_graph, self.gh)
 
     def place(self, x0, y0, w):
         self.x0, self.y0, self.w = x0, y0, w
@@ -248,7 +262,7 @@ class MetricRow:
         c = self.cv
         tag = f"graph_{self.name}"
         c.delete(tag)
-        if self.panel.compact:
+        if self.panel.compact or not self.shown or not self.show_graph:
             return
         x0, w, h = self.x0, self.w, self.gh
         y0 = self.y0 + self.l1 + self.l2 + int(2 * self.s)
@@ -787,7 +801,7 @@ class CustodiaWidget:
         # resize grip in the bottom-right corner: three short diagonal lines
         self.grip_lines = [p.cv.create_line(0, 0, 1, 1, fill=DIM, tags=full) for _ in range(3)]
         for row in self.rows.values():
-            row.rescale(s, self._graph_h())
+            row.rescale(s)
 
         self._build_compact()
         self._build_menu()
@@ -965,12 +979,13 @@ class CustodiaWidget:
             w = WIDTH
         return min(max(w, WIDTH_MIN), WIDTH_MAX)
 
-    def _graph_h(self):
+    def _height(self):
+        """The height the user dragged the widget to (at 100% size), or None: fit everything."""
+        h = self.cfg.get("height")
         try:
-            h = float(self.cfg.get("graph_h") or 24)
+            return float(h) if h else None
         except (TypeError, ValueError):
-            h = 24
-        return min(max(h, GRAPH_MIN), GRAPH_MAX)
+            return None
 
     def _layout_full(self, live=False):
         p, s = self.panel, self.s
@@ -1023,8 +1038,68 @@ class CustodiaWidget:
         p.zone("more", (mb[0] - 4, mb[1] - 2, mb[2] + 4, mb[3] + 2), self._show_menu,
                [(self.more_btn, DIM, TEXT)])
 
+    # When the widget is dragged shorter than its content, parts are hidden in this order
+    # (first = least important). Graphs shrink to their smallest before any of this.
+    # Below the height of the CPU row alone, the widget turns into the compact bar.
+    HIDE_ORDER = (("graph", "NET"), ("graph", "GPU"), ("graph", "RAM"), ("graph", "CPU"),
+                  ("status",), ("checks",), ("row", "DISK"), ("row", "NET"), ("row", "GPU"),
+                  ("protection",), ("row", "RAM"))
+
+    def _plan_height(self, y, hidden, gh):
+        """Content height from y down with these parts hidden and graphs gh px tall."""
+        s = self.s
+        gap = int(7 * s)
+        if self.banner_visible:
+            bb = self.banner.bbox()
+            y += (bb[3] - bb[1]) + int(8 * s) + gap
+        for name, row in self.rows.items():
+            if ("row", name) not in hidden:
+                y += row.height_with(("graph", name) not in hidden, gh) + gap
+        if ("protection",) not in hidden:
+            y += int(9 * s) + max(linespace(F_TITLE), linespace(F_SMALL_B) + int(4 * s)) + int(5 * s)
+            if ("checks",) not in hidden:
+                y += linespace(F_SMALL) + int(3 * s)
+            if ("status",) not in hidden:
+                y += max(linespace(F_SMALL), self._status_h)
+        return y + int(10 * s)
+
+    def _plan(self, y, target):
+        """(hidden parts, graph height px, panel height) for a target panel height (None:
+        everything at the normal size), or None when even the CPU row alone doesn't fit."""
+        s = self.s
+        if target is None:
+            gh = int(24 * s)
+            return set(), gh, self._plan_height(y, set(), gh)
+        gmin, gmax = int(GRAPH_MIN * s), int(GRAPH_MAX * s)
+        hidden = set()
+        steps = list(self.HIDE_ORDER)
+        while self._plan_height(y, hidden, gmin) > target:
+            if not steps:
+                return None
+            hidden.add(steps.pop(0))
+        n = sum(1 for name, r in self.rows.items()
+                if r.graph and ("row", name) not in hidden and ("graph", name) not in hidden)
+        h = self._plan_height(y, hidden, gmin)
+        # the room left over makes the graphs taller
+        gh = min(gmax, gmin + int((target - h) / n)) if n else gmin
+        content = self._plan_height(y, hidden, gh)
+        return hidden, gh, max(content, min(target, content + int(30 * s)))
+
     def _layout_body(self, pad, y, W, inner, live):
         p, s = self.panel, self.s
+        # the status text can wrap: measure it where it is
+        self.status.set_visible(True)
+        sb = self.status.bbox()
+        self._status_h = (sb[3] - sb[1]) if sb[3] > sb[1] else linespace(F_SMALL)
+        target = self._height()
+        plan = self._plan(y, None if target is None else int(target * s))
+        if plan is None:
+            # too short for anything: become the compact bar (expanding it again brings
+            # back the whole widget)
+            self.cfg["height"] = None
+            self.root.after_idle(lambda: self.toggle_compact(True))
+            plan = self._plan(y, None)
+        hidden, gh, total = plan
 
         if self.banner_visible:
             self.banner.place(pad + int(6 * s), y + int(4 * s))
@@ -1041,41 +1116,71 @@ class CustodiaWidget:
             p.remove_zone("banner")
 
         for name, row in self.rows.items():
+            shown = ("row", name) not in hidden
+            row.show_graph = ("graph", name) not in hidden
+            row.gh = gh if row.graph else 0
+            row.set_visible(shown)      # always: compact <-> full shows every item again
+            zone = f"row_{name}"
+            if not shown:
+                p.remove_zone(zone)
+                continue
             row.place(pad, y, inner)
             if name in ("CPU", "RAM"):
-                p.zone(f"row_{name}", row.bbox(),
+                p.zone(zone, row.bbox(),
                        lambda e, n=name: self._toggle_popup("cpu" if n == "CPU" else "mem"))
             y += row.height() + int(7 * s)
 
-        y += int(1 * s)
-        p.cv.coords(self.sep, pad, y, W - pad, y)
-        y += int(8 * s)
-        self.shield.place(pad, y)
-        self.sec_title.place(self.shield.bbox()[2] + int(4 * s), y)
-        bx1 = W - pad
-        self.scan_btn.place(bx1 - int(9 * s), y + int(2 * s))
-        tb = self.scan_btn.bbox()
-        rect = (tb[0] - int(9 * s), y, bx1, tb[3] + int(2 * s))
+        protection = ("protection",) not in hidden
+        for item in (self.sep, self.shield.id, self.sec_title.id, self.scan_btn.id):
+            p.cv.itemconfigure(item, state="normal" if protection else "hidden")
         p.cv.delete(self.scan_rect)
-        self.scan_rect = round_rect(p.cv, *rect, int(5 * s), fill=BTN_BG, outline=BTN_EDGE,
-                                    tags=("full",))
-        p.cv.tag_raise(self.scan_btn.id)
-        p.zone("scan", rect, self._scan_button, [(self.scan_rect, BTN_BG, BTN_HOVER)])
-        y = max(self.sec_title.bbox()[3], rect[3]) + int(5 * s)
+        if protection:
+            y += int(1 * s)
+            p.cv.coords(self.sep, pad, y, W - pad, y)
+            y += int(8 * s)
+            self.shield.place(pad, y)
+            self.sec_title.place(self.shield.bbox()[2] + int(4 * s), y)
+            bx1 = W - pad
+            self.scan_btn.place(bx1 - int(9 * s), y + int(2 * s))
+            tb = self.scan_btn.bbox()
+            rect = (tb[0] - int(9 * s), y, bx1, tb[3] + int(2 * s))
+            self.scan_rect = round_rect(p.cv, *rect, int(5 * s), fill=BTN_BG, outline=BTN_EDGE,
+                                        tags=("full",))
+            p.cv.tag_raise(self.scan_btn.id)
+            p.zone("scan", rect, self._scan_button, [(self.scan_rect, BTN_BG, BTN_HOVER)])
+            y = max(self.sec_title.bbox()[3], rect[3]) + int(5 * s)
+        else:
+            self.scan_rect = round_rect(p.cv, 0, 0, 2, 2, 1, fill=BTN_BG, outline=BTN_EDGE,
+                                        tags=("full",))
+            p.cv.itemconfigure(self.scan_rect, state="hidden")
+            p.remove_zone("scan")
 
+        checks = protection and ("checks",) not in hidden
         x = pad
         for key in ("av", "fw", "defs"):
             lbl = self.check_labels[key]
-            lbl.place(x, y)
-            if lbl.cget("text"):
-                x = lbl.bbox()[2] + int(9 * s)
-        p.zone("checks", (pad, y, max(x, pad + 1), y + linespace(F_SMALL)),
-               lambda e: scanner.open_windows_security())
-        y += linespace(F_SMALL) + int(3 * s)
-        self.status.place(pad, y)
-        sb = self.status.bbox()
-        p.zone("status", sb, lambda e: self._toggle_popup("history"))
-        y = max(y + linespace(F_SMALL), sb[3]) + int(10 * s)
+            lbl.set_visible(checks)
+            if checks:
+                lbl.place(x, y)
+                if lbl.cget("text"):
+                    x = lbl.bbox()[2] + int(9 * s)
+        if checks:
+            p.zone("checks", (pad, y, max(x, pad + 1), y + linespace(F_SMALL)),
+                   lambda e: scanner.open_windows_security())
+            y += linespace(F_SMALL) + int(3 * s)
+        else:
+            p.remove_zone("checks")
+
+        status = protection and ("status",) not in hidden
+        self.status.set_visible(status)
+        if status:
+            self.status.place(pad, y)
+            sb = self.status.bbox()
+            p.zone("status", sb, lambda e: self._toggle_popup("history"))
+            y = max(y + linespace(F_SMALL), sb[3])
+        else:
+            p.remove_zone("status")
+        y = max(y + int(10 * s), total)
         # grip: lines across the bottom-right corner
         g = int(3 * s)
         for i, line in enumerate(self.grip_lines):
@@ -1090,21 +1195,18 @@ class CustodiaWidget:
     def _grip_start(self):
         if self.popup:
             self.popup.close()
-        self._resize_start = (self._width(), self._graph_h())
+        self._resize_start = (self._width(), self.panel.cv.winfo_height() / self.s)
 
     def _grip_drag(self, dx, dy):
-        if not self._resize_start:
+        if not self._resize_start or self.cfg.get("compact"):
             return
-        w0, g0 = self._resize_start
+        w0, h0 = self._resize_start
         s = self.s
         width = round(min(max(w0 + dx / s, WIDTH_MIN), WIDTH_MAX))
-        # extra height goes to the four graphs
-        graph_h = round(min(max(g0 + dy / s / 4, GRAPH_MIN), GRAPH_MAX))
-        if (width, graph_h) == (self._width(), self._graph_h()):
+        height = round(max(h0 + dy / s, 20))
+        if (width, height) == (self._width(), self._height()):
             return
-        self.cfg["width"], self.cfg["graph_h"] = width, graph_h
-        for row in self.rows.values():
-            row.rescale(s, graph_h)
+        self.cfg["width"], self.cfg["height"] = width, height
         self._layout_full(live=True)
 
     def _grip_end(self):
@@ -1132,7 +1234,7 @@ class CustodiaWidget:
         _scale_fonts(self.root, zoom)
         self.panel.set_scale(s)
         for row in self.rows.values():
-            row.rescale(s, self._graph_h())
+            row.rescale(s)
         self._apply_layout()
         self.root.update_idletasks()
         self.root.geometry(f"+{max(0, right - self.root.winfo_reqwidth())}+{self.root.winfo_y()}")
@@ -1153,9 +1255,7 @@ class CustodiaWidget:
         self._on_drag_end()
 
     def _reset_size(self):
-        self.cfg["width"], self.cfg["graph_h"] = WIDTH, 24
-        for row in self.rows.values():
-            row.rescale(self.s, 24)
+        self.cfg["width"], self.cfg["height"] = WIDTH, None
         if self.zoom != 1.0:
             self.set_zoom(1.0)
         else:

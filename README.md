@@ -11,9 +11,11 @@ for Apple Silicon Macs.
 ![layout](docs/widget.png)
 
 - Live CPU, RAM, GPU and network usage with 60-second history graphs, plus free space per drive
-- Resizable: drag the grip in the bottom-right corner to make it wider (more detail fits) or
-  taller (bigger graphs); Ctrl + scroll (⌘ + scroll on a Mac) or ⋯ → Widget size scales
-  everything up or down
+- Resizable: drag the grip in the bottom-right corner. Wider fits more detail; taller makes
+  the graphs bigger. Shorter shrinks the graphs, then hides parts, least important first:
+  graphs, the protection details, then the DISK, NET and GPU rows, then the Protection
+  section, then RAM. Any shorter and it turns into the compact bar. Ctrl + scroll
+  (⌘ + scroll on a Mac) or ⋯ → Widget size scales everything up or down
 - CPU and GPU temperatures (see [Temperatures](#temperatures))
 - Click CPU or RAM to see the 5 apps using the most, grouped like Task Manager, with an End button
 - Protection status at a glance: Defender real-time protection, firewall, and virus-definition age
