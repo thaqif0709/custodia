@@ -218,6 +218,7 @@ class Cat:
         self.c = tk.Canvas(self.win, width=self.W, height=self.H, bg=KEY,
                            highlightthickness=0, bd=0, cursor="hand2")
         self.c.pack()
+        macos.see_through(self.c)
         self.c.bind("<ButtonPress-1>", self._on_press)
         self.c.bind("<B1-Motion>", self._on_motion)
         self.c.bind("<ButtonRelease-1>", self._on_release)

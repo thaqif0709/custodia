@@ -515,6 +515,7 @@ class GlassPanel:
         self.on_moved, self.on_drag_end, self.on_menu = on_moved, on_drag_end, on_menu
         self.cv = tk.Canvas(win, width=10, height=10, bg=canvas_bg(), highlightthickness=0, bd=0)
         self.cv.pack()
+        macos.see_through(self.cv)
         self.zones = {}          # name -> [bbox, on_click, hover list [(CText, normal, hover)]]
         self._hover = None
         self._press = None

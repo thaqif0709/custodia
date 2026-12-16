@@ -251,3 +251,89 @@ def round_window(win, radius) -> bool:
         return True
     except Exception:
         return False
+
+
+# Tk on macOS ignores the "stipple" option, so shapes meant to be see-through (scanner
+# beams, shadows, dust, graph fills) come out solid. see_through() makes a canvas draw any
+# stippled polygon or oval as a soft, semi-transparent image instead.
+_STIPPLE_ALPHA = {"gray12": 0.14, "gray25": 0.28, "gray50": 0.5, "gray75": 0.75}
+_SUPER = 3
+
+
+def _flat(args):
+    out = []
+    for a in args:
+        if isinstance(a, (list, tuple)):
+            out.extend(_flat(a))
+        else:
+            out.append(float(a))
+    return out
+
+
+def _rgb(canvas, fill):
+    r, g, b = canvas.winfo_rgb(fill)
+    return r >> 8, g >> 8, b >> 8
+
+
+def _see_through_item(canvas, kind, coords, kw):
+    from PIL import Image, ImageDraw, ImageTk
+    alpha = _STIPPLE_ALPHA.get(str(kw.get("stipple")), 0.5)
+    fill = kw.get("fill")
+    if not fill or len(coords) < 4:
+        return None
+    xs, ys = coords[0::2], coords[1::2]
+    x0, y0 = int(min(xs)) - 1, int(min(ys)) - 1
+    w, h = int(max(xs)) - x0 + 2, int(max(ys)) - y0 + 2
+    if w <= 0 or h <= 0 or w * h > 4_000_000:
+        return None
+    S = _SUPER
+    mask = Image.new("L", (w * S, h * S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = [((x - x0) * S, (y - y0) * S) for x, y in zip(xs, ys)]
+    if kind == "oval":
+        d.ellipse([pts[0], pts[1]], fill=255)
+    else:
+        d.polygon(pts, fill=255)
+    mask = mask.resize((w, h), Image.BOX).point(lambda v: int(v * alpha))
+    img = Image.new("RGBA", (w, h), _rgb(canvas, fill) + (0,))
+    img.putalpha(mask)
+    photo = ImageTk.PhotoImage(img, master=canvas)
+    extra = {k: v for k, v in kw.items() if k in ("tags", "state")}
+    item = canvas.create_image(x0, y0, image=photo, anchor="nw", **extra)
+    keep = canvas.__dict__.setdefault("_see_through", {})
+    for old in [i for i in keep if not canvas.type(i)]:
+        del keep[old]
+    keep[item] = photo
+    return item
+
+
+def see_through(canvas) -> None:
+    """On macOS, draw this canvas's stippled polygons and ovals see-through."""
+    if not IS_MAC:
+        return
+    poly, oval = canvas.create_polygon, canvas.create_oval
+
+    def create_polygon(*args, **kw):
+        if kw.get("stipple"):
+            try:
+                item = _see_through_item(canvas, "polygon", _flat(args), kw)
+                if item is not None:
+                    return item
+            except Exception:
+                pass
+            kw.pop("stipple", None)
+        return poly(*args, **kw)
+
+    def create_oval(*args, **kw):
+        if kw.get("stipple"):
+            try:
+                item = _see_through_item(canvas, "oval", _flat(args), kw)
+                if item is not None:
+                    return item
+            except Exception:
+                pass
+            kw.pop("stipple", None)
+        return oval(*args, **kw)
+
+    canvas.create_polygon = create_polygon
+    canvas.create_oval = create_oval
