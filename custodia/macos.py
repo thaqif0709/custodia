@@ -265,15 +265,16 @@ def round_window(win, radius) -> bool:
 
 # Tk on macOS ignores the "stipple" option, so shapes meant to be see-through (scanner
 # beams, shadows, dust, graph fills) come out solid. see_through() makes a canvas draw any
-# stippled polygon or oval as an image with the same dot pattern Tk uses on Windows. The
-# dots are fully opaque: Tk on macOS drops half-transparent pixels in see-through windows.
-_PATTERNS = {                       # rows of the X11 gray bitmaps, 4 x 4
-    "gray12": ("1000", "0000", "0010", "0000"),
-    "gray25": ("1000", "0010", "1000", "0010"),
-    "gray50": ("1010", "0101", "1010", "0101"),
-    "gray75": ("0111", "1101", "0111", "1101"),
+# stippled polygon or oval as rows of dashed lines that give the same dot pattern Tk uses
+# on Windows. (Images can't do it: in see-through windows Tk on macOS drops any image pixel
+# that has nothing solid under it.)
+_PATTERNS = {            # per pattern: (row step, dash, offset of even rows, of odd rows)
+    "gray12": (2, (1, 3), 0, 2),
+    "gray25": (1, (1, 3), 0, 2),
+    "gray50": (1, (1, 1), 0, 1),
+    "gray75": (1, (3, 1), 0, 2),
 }
-_TILES = {}
+_seq = [0]
 
 
 def _flat(args):
@@ -286,56 +287,51 @@ def _flat(args):
     return out
 
 
-def _rgb(canvas, fill):
-    r, g, b = canvas.winfo_rgb(fill)
-    return r >> 8, g >> 8, b >> 8
-
-
-def _pattern(name, w, h, ox, oy):
-    from PIL import Image
-    rows = _PATTERNS.get(name, _PATTERNS["gray50"])
-    tile = _TILES.get(name)
-    if tile is None or tile.width < w + 4 or tile.height < h + 4:
-        tw, th = max(w + 4, 512), max(h + 4, 512)
-        tile = Image.new("L", (tw, th), 0)
-        px = tile.load()
-        for y in range(th):
-            row = rows[y % 4]
-            for x in range(tw):
-                if row[x % 4] == "1":
-                    px[x, y] = 255
-        _TILES[name] = tile
-    return tile.crop((ox % 4, oy % 4, ox % 4 + w, oy % 4 + h))
+def _spans(xs, ys, y):
+    """Where the scanline at height y is inside the polygon (even-odd rule)."""
+    cuts = []
+    n = len(xs)
+    for i in range(n):
+        x1, y1, x2, y2 = xs[i], ys[i], xs[(i + 1) % n], ys[(i + 1) % n]
+        if (y1 <= y < y2) or (y2 <= y < y1):
+            cuts.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+    cuts.sort()
+    return list(zip(cuts[0::2], cuts[1::2]))
 
 
 def _see_through_item(canvas, kind, coords, kw):
-    from PIL import Image, ImageChops, ImageDraw, ImageTk
+    import math
     fill = kw.get("fill")
     if not fill or len(coords) < 4:
         return None
-    xs, ys = coords[0::2], coords[1::2]
-    x0, y0 = int(min(xs)) - 1, int(min(ys)) - 1
-    w, h = int(max(xs)) - x0 + 2, int(max(ys)) - y0 + 2
-    if w <= 0 or h <= 0 or w * h > 4_000_000:
-        return None
-    mask = Image.new("L", (w, h), 0)
-    d = ImageDraw.Draw(mask)
-    pts = [(x - x0, y - y0) for x, y in zip(xs, ys)]
     if kind == "oval":
-        d.ellipse([pts[0], pts[1]], fill=255)
+        ax, ay, bx, by = coords[:4]
+        cx, cy, rx, ry = (ax + bx) / 2, (ay + by) / 2, abs(bx - ax) / 2, abs(by - ay) / 2
+        xs = [cx + rx * math.cos(2 * math.pi * i / 32) for i in range(32)]
+        ys = [cy + ry * math.sin(2 * math.pi * i / 32) for i in range(32)]
     else:
-        d.polygon(pts, fill=255)
-    mask = ImageChops.multiply(mask, _pattern(str(kw.get("stipple")), w, h, x0, y0))
-    img = Image.new("RGBA", (w, h), _rgb(canvas, fill) + (0,))
-    img.putalpha(mask)
-    photo = ImageTk.PhotoImage(img, master=canvas)
-    extra = {k: v for k, v in kw.items() if k in ("tags", "state")}
-    item = canvas.create_image(x0, y0, image=photo, anchor="nw", **extra)
-    keep = canvas.__dict__.setdefault("_see_through", {})
-    for old in [i for i in keep if not canvas.type(i)]:
-        del keep[old]
-    keep[item] = photo
-    return item
+        xs, ys = coords[0::2], coords[1::2]
+    step, dash, off0, off1 = _PATTERNS.get(str(kw.get("stipple")), _PATTERNS["gray50"])
+    _seq[0] += 1
+    tag = f"_st{_seq[0]}"
+    tags = kw.get("tags", ())
+    tags = (tags,) if isinstance(tags, str) else tuple(tags or ())
+    opts = {"fill": fill, "width": 1, "dash": dash, "capstyle": "butt", "tags": tags + (tag,)}
+    if kw.get("state"):
+        opts["state"] = kw["state"]
+    period = sum(dash)
+    for yi in range(int(math.floor(min(ys))), int(math.ceil(max(ys))) + 1):
+        if yi % step:
+            continue
+        odd = (yi // step) % 2
+        for xa, xb in _spans(xs, ys, yi + 0.5):
+            xa, xb = math.ceil(xa - 0.5), math.floor(xb - 0.5) + 1
+            if xb <= xa:
+                continue
+            # keep the dots on a fixed grid, wherever the span starts
+            shift = (xa - (off1 if odd else off0)) % period
+            canvas.create_line(xa, yi + 0.5, xb, yi + 0.5, dashoffset=shift, **opts)
+    return tag
 
 
 def see_through(canvas) -> None:
