@@ -162,4 +162,14 @@ jobs:
           name: Custodia latest build
           prerelease: true
           target_commitish: ${{ github.sha }}
-          files: dist/Custodia-macOS.zip
+          files: |
+            dist/Custodia-macOS.zip
+            install-mac.sh
+      - name: Test the one-line installer
+        run: |
+          curl -fsSL https://github.com/thaqif0709/custodia/releases/download/latest-build/install-mac.sh | bash
+          sleep 6
+          ls -d /Applications/Custodia.app
+          xattr -l /Applications/Custodia.app | grep quarantine && echo "still quarantined" && exit 1 || true
+          pgrep -fl Custodia || (echo "Custodia did not start" && exit 1)
+          pkill -f Custodia.app || true
