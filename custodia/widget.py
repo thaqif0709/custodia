@@ -948,6 +948,10 @@ class CustodiaWidget:
         self.mascot_top_var = tk.BooleanVar(value=bool(self.cfg.get("mascot_topmost", True)))
         m.add_checkbutton(label="Character always on top", variable=self.mascot_top_var,
                           command=self._toggle_mascot_topmost)
+        if self.cfg.get("character", characters.DEFAULT) == "spider":
+            self.spider_windows_var = tk.BooleanVar(value=bool(self.cfg.get("spider_windows", True)))
+            m.add_checkbutton(label="Spider climbs on windows", variable=self.spider_windows_var,
+                              command=self._toggle_spider_windows)
         m.add_command(label="Show/hide widget", command=self.toggle_widget)
         self.alerts_var = tk.BooleanVar(value=bool(self.cfg["alerts"]))
         m.add_checkbutton(label="Alerts", variable=self.alerts_var, command=self._toggle_alerts)
@@ -1635,6 +1639,7 @@ class CustodiaWidget:
         self._stop_mascot()
         self._start_mascot()
         self._apply_theme()
+        self.root.after(50, self._rebuild_menu)   # the spider has a setting of its own (not from inside the menu)
 
     # ---------- themes ----------
     def _toggle_splash(self):
@@ -1685,6 +1690,10 @@ class CustodiaWidget:
             row._draw()
         self.panel.request_layout()
         self.panel.glass.refresh(force=True)
+
+    def _toggle_spider_windows(self):
+        self.cfg["spider_windows"] = bool(self.spider_windows_var.get())
+        config.save(self.cfg)      # the spider reads it as it goes: on a window, it hops off
 
     def _toggle_mascot_topmost(self):
         self.cfg["mascot_topmost"] = bool(self.mascot_top_var.get())

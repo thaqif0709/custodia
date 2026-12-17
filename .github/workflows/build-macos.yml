@@ -11,6 +11,8 @@ on:
       - "tools/mac_silk_test.py"
       - "tools/mac_menubar_test.py"
       - "tools/mac_focus_test.py"
+      - "tools/winlist_test.py"
+      - "tools/mac_spider_windows_test.py"
       - "install-mac.sh"
       - "requirements.txt"
       - ".github/workflows/build-macos.yml"
@@ -78,6 +80,13 @@ jobs:
         run: |
           python tools/mac_focus_test.py --no-guard || true    # Tk on its own, for comparison
           python tools/mac_focus_test.py
+      - name: Window positions of other apps (for the spider)
+        run: python tools/winlist_test.py
+      - name: Spider webs up to, jumps on and rides a real window (from source)
+        run: |
+          mkdir -p shots
+          python tools/mac_spider_windows_test.py
+          rm -f "$HOME/Library/Application Support/Custodia/config.json"
       - name: Build app
         run: |
           python tools/stamp_build.py testing ${{ github.sha }}
@@ -188,7 +197,9 @@ jobs:
           name: macOS test screenshots
           prerelease: true
           target_commitish: ${{ github.sha }}
-          files: shots/*.png
+          files: |
+            shots/*.png
+            shots/*.gif
       - name: Test auto-scan of downloads in the built app (EICAR test file)
         run: |
           mkdir -p "$HOME/dl-watch"

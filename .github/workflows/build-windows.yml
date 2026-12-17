@@ -8,6 +8,8 @@ on:
       - "custodia_app.py"
       - "tools/stamp_build.py"
       - "tools/update_swap_test.py"
+      - "tools/winlist_test.py"
+      - "tools/spider_windows_sim.py"
       - "requirements.txt"
       - ".github/workflows/build-windows.yml"
   workflow_dispatch:
@@ -27,6 +29,10 @@ jobs:
         run: python -m pip install -r requirements.txt pyinstaller
       - name: Smoke test imports
         run: python -c "import pystray, custodia.widget, custodia.tray, custodia.scanner, custodia.gpu, custodia.history, custodia.characters, custodia.splash; print(custodia.characters.available()); print(pystray.Icon, custodia.scanner.find_mpcmdrun())"
+      - name: Window positions of other apps (for the spider)
+        run: python tools/winlist_test.py
+      - name: Spider climbs windows (simulated windows)
+        run: python tools/spider_windows_sim.py
       - name: Make icons
         run: python -m custodia.icons build/icons
       - name: Stamp the build (test channel)

@@ -5,6 +5,9 @@ made transparent on Windows, and everything is drawn with Tk canvas shapes at ab
 frames per second. Unlike the ostrich it is not tied to the taskbar: it walks along the
 top of the taskbar, climbs the screen edges, crawls along the top edge upside down, lets
 itself down on a silk thread, and now and then crosses the desktop on its jump jets.
+It also knows where other apps' windows are (custodia.winlist): it webs up to the underside
+of one, jets or drops onto one, walks along its top, down its sides and hangs under it,
+rides along when the window moves and falls off when it closes.
 
 Moods:
   wander  - crawls a stretch of the screen edge, stops, and does something: sweeps its eye
@@ -25,7 +28,7 @@ import sys
 import time
 import tkinter as tk
 
-from custodia import macos
+from custodia import macos, winlist
 from custodia.mascot import (BUBBLE, BUBBLE_EDGE, DRAG_START, FONT, FPS_MS, GRAVITY, KEY,
                              TEXT, area_at, fullscreen_app_running, Hover,
                              work_area)
@@ -88,6 +91,44 @@ SPINNERET = (-44.5, BH + 0.7)   # where the silk comes out
 HEAD = (24.5, 3.5)              # body-local pivot of the sensor pod
 LENS = (9.6, 1.4)               # main lens, relative to the pod pivot
 EYES = ((5.2, 5.4, 1.8), (11.6, -3.0, 1.5), (4.4, -0.8, 1.4), (1.2, 4.0, 1.1))
+
+
+EDGE_ANG = (0.0, math.pi / 2, math.pi, -math.pi / 2)   # window outside: top, right, under, left
+_CUR = object()                  # "the track it is on now"
+MASK_STEP = 6.0
+
+
+class Perch:
+    """The outside of another app's window as a track: along the top left to right, down the
+    right side, back along the underside, up the left side (the window is on the right of
+    the way it walks, so it stands on the top and hangs under the bottom)."""
+
+    def __init__(self, wid, rect):
+        self.wid = wid
+        self.mask = None            # which bits of the edge are uncovered
+        self.mask_key = None
+        self.set(rect)
+
+    def set(self, rect):
+        self.x0, self.y0, self.x1, self.y1 = rect
+        self.w, self.h = max(self.x1 - self.x0, 1.0), max(self.y1 - self.y0, 1.0)
+        self.per = 2 * (self.w + self.h)
+
+    def rect(self):
+        return self.x0, self.y0, self.x1, self.y1
+
+    def pt(self, s):
+        w, h = self.w, self.h
+        s %= self.per
+        if s < w:
+            return self.x0 + s, self.y0
+        s -= w
+        if s < h:
+            return self.x1, self.y0 + s
+        s -= h
+        if s < w:
+            return self.x1 - s, self.y1
+        return self.x0, self.y1 - (s - w)
 
 
 def _hex(rgb):
@@ -238,6 +279,12 @@ class Spider:
                   else random.uniform(lo, hi))      # distance round the track from bottom-left
         self.dir = 1 if (direction or random.choice((-1, 1))) > 0 else -1
         now = time.monotonic()
+        self.track = None            # None: the screen's edges; a Perch: a window's outside
+        self._wins = []              # other apps' windows, front to back
+        self._wins_t = -10.0
+        self._deps_t = 0.0
+        self._climb_wish = False
+        self._climb_next = None
         self.mode = "stand"
         self.until = now + 1.5
         self.todo = 0.0         # pixels still to walk
@@ -333,13 +380,16 @@ class Spider:
         self.silk_v = 0.0
         self.silk_top = float(self.top)      # top end of the thread (it shoots upwards)
         self.silk_on = False
-        self._retract = None                 # (x, y_bottom, t0) while a cut thread reels in
+        self._retract = None                 # (x, y_bottom, t0, y_top) while a cut thread reels in
+        self.silk_perch = None               # window the thread hangs from (None: screen top)
+        self.silk_land = None                # where it lands going down (None: the floor)
         self.thread = None
         self._thread_geom = None
         # jump jets
         self.jet = None                      # (x0, y0, x1, y1, rot0, rot1, t0, seconds, bulge)
         self.jet_s = 0.0
         self._jet_to = None
+        self._jet_track = None
         self.rot_goal, self.rot_rate = 0.0, 7.0
         self._dg_goal = 0.0
         self._spin_at = 1e18
@@ -374,9 +424,19 @@ class Spider:
         self.thread = self.web = None
 
     # ---------- the track round the screen ----------
-    def _pt(self, s):
+    def _tr(self, tr):
+        return self.track if tr is _CUR else tr
+
+    def _per(self, tr=_CUR):
+        tr = self._tr(tr)
+        return self.per if tr is None else tr.per
+
+    def _pt(self, s, tr=_CUR):
         """Screen point at distance s round the track (bottom-left, anticlockwise on
         screen: along the floor to the right, up the right edge, back along the top)."""
+        tr = self._tr(tr)
+        if tr is not None:
+            return tr.pt(s)
         w, h = self.pw, self.ph
         s %= self.per
         if s < w:
@@ -389,21 +449,211 @@ class Spider:
             return self.R - s, self.T
         return self.L, self.T + (s - w)
 
-    def _edge(self, s=None):
-        """(edge, distance along it, its length): 0 floor, 1 right, 2 top, 3 left."""
-        s = (self.s if s is None else s) % self.per
-        for i, ln in enumerate((self.pw, self.ph, self.pw, self.ph)):
+    def _edge(self, s=None, tr=_CUR):
+        """(edge, distance along it, its length): 0 floor, 1 right, 2 top, 3 left.
+        On a window: 0 its top (a floor), 1 right side, 2 underside (a ceiling), 3 left."""
+        tr = self._tr(tr)
+        lens = (self.pw, self.ph, self.pw, self.ph) if tr is None else (tr.w, tr.h, tr.w, tr.h)
+        s = (self.s if s is None else s) % sum(lens)
+        for i, ln in enumerate(lens):
             if s < ln:
                 return i, s, ln
             s -= ln
-        return 0, 0.0, self.pw
+        return 0, 0.0, lens[0]
 
-    def _surface(self, s):
-        """Where the body rides at s: the middle of a chord, and the chord's angle."""
-        a = CHORD * self.k
-        ax, ay = self._pt(s - a)
-        bx, by = self._pt(s + a)
-        return (ax + bx) / 2, (ay + by) / 2, math.atan2(by - ay, bx - ax)
+    def _surface(self, s, tr=_CUR):
+        """Where the body rides at s: the middle of a chord, and the chord's angle. Round a
+        window's outside corner it pivots on the corner instead, tipping over it."""
+        tr = self._tr(tr)
+        if tr is None:
+            a = CHORD * self.k
+            ax, ay = self._pt(s - a, None)
+            bx, by = self._pt(s + a, None)
+            return (ax + bx) / 2, (ay + by) / 2, math.atan2(by - ay, bx - ax)
+        a = min(CHORD * self.k, tr.w / 2 - 1, tr.h / 2 - 1)
+        per = tr.per
+        for i, c in enumerate((0.0, tr.w, tr.w + tr.h, 2 * tr.w + tr.h)):
+            d = (s - c + per / 2) % per - per / 2
+            if abs(d) < a:
+                x, y = tr.pt(c)
+                return x, y, EDGE_ANG[i - 1] + math.pi / 2 * _smooth((d + a) / (2 * a))
+        x, y = tr.pt(s)
+        return x, y, EDGE_ANG[self._edge(s, tr)[0]]
+
+    def _s_at(self, tr, x, side):
+        """Distance round a track to the point at screen x on its floor or its ceiling."""
+        k = self.k
+        if tr is None:
+            if side == "floor":
+                return min(max(x - self.L, 45 * k), self.pw - 45 * k)
+            return self.pw + self.ph + min(max(self.R - x, 0.0), self.pw)
+        m = min(CHORD * k + 4, tr.w / 2)
+        if side == "floor":
+            return min(max(x - tr.x0, m), tr.w - m)
+        return tr.w + tr.h + min(max(tr.x1 - x, m), tr.w - m)
+
+    # ---------- other apps' windows ----------
+    def _windows_on(self):
+        return bool(self.app.cfg.get("spider_windows", True))
+
+    def _depends(self):
+        """The windows it relies on right now: standing on, hanging from, flying to."""
+        out = []
+        if self.mode == "silk":
+            out += [self.silk_perch, self.silk_land]
+        elif self.mode == "catch":
+            out.append(self.silk_land)
+        elif self.mode == "jet":
+            out.append(self._jet_track)
+        elif self.mode not in ("held", "fall"):
+            out.append(self.track)
+        return [p for p in out if p is not None]
+
+    def _poll_windows(self, now):
+        """Keep track of the windows: the full list now and then (to pick where to go), and
+        many times a second the ones it relies on, so it rides along when they move and
+        lets go when one closes or gets covered."""
+        if self.hidden:
+            return
+        on = self._windows_on()
+        if now - self._wins_t >= 1.0:
+            self._wins_t = now
+            self._wins = winlist.windows() if on else []
+        deps = self._depends()
+        if not deps or now - self._deps_t < 0.1:
+            return
+        self._deps_t = now
+        gone = set()
+        for p in {id(p): p for p in deps}.values():
+            got = winlist.window(p.wid) if on else None
+            if got is None:
+                gone.add(p.wid)
+                continue
+            rect, front = got
+            if rect != p.rect():
+                self._move_perch(p, rect)
+            key = (rect, tuple(front), self.left, self.top, self.right, self.bottom)
+            if key != p.mask_key:
+                p.mask, p.mask_key = self._mask(p, front), key
+        if self.silk_land is not None and self.silk_land.wid in gone:
+            self.silk_land = None                 # what it was going to land on has gone
+        need = (self.track if self.mode not in FREE_MODES else
+                self.silk_perch if self.mode == "silk" else
+                self._jet_track if self.mode == "jet" else None)
+        if need is None:
+            return
+        if need.wid in gone or (self.mode not in FREE_MODES and not self._open(self.s)):
+            self._fall_off(now)
+
+    def _move_perch(self, p, rect):
+        """A window it relies on moved or changed size: go with it."""
+        ox0, oy1, w0 = p.x0, p.y1, p.w
+        if p is self.track and self.mode not in FREE_MODES:
+            e, along, ln = self._edge(self.s, p)
+            p.set(rect)
+            lens = (p.w, p.h, p.w, p.h)
+            self.s = sum(lens[:e]) + along * lens[e] / max(ln, 1.0)
+            return
+        p.set(rect)
+        if p is self.silk_perch and self.mode == "silk":
+            dx = p.x0 - ox0
+            if p.w != w0:              # resized: keep the thread under the window
+                dx = min(max(self.silk_x + dx, p.x0 + 20 * self.k), p.x1 - 20 * self.k) - self.silk_x
+            dy = p.y1 - oy1
+            self.silk_x += dx
+            self.silk_y += dy
+            self.silk_y0 += dy
+            self.silk_top += dy
+
+    def _mask(self, p, front):
+        """Which bits of a window's outside it can stand on: well inside the screen, and
+        not under a window in front of it."""
+        k = self.k
+        body, feet = 26 * k, 4 * k
+        L, T, R, B = self.left + 30 * k, self.top + 30 * k, self.right - 30 * k, self.bottom - 6 * k
+        pad = 12 * k
+        out = []
+        n = max(4, int(p.per / MASK_STEP))
+        for j in range(n):
+            s = j * p.per / n
+            x, y = p.pt(s)
+            a = EDGE_ANG[self._edge(s, p)[0]]
+            nx, ny = math.sin(a), -math.cos(a)
+            bx, by = x + nx * body, y + ny * body
+            fx, fy = x + nx * feet, y + ny * feet
+            ok = L <= bx <= R and T <= by <= B
+            if ok:
+                for (x0, y0, x1, y1) in front:
+                    if (x0 - pad <= bx <= x1 + pad and y0 - pad <= by <= y1 + pad) or \
+                            (x0 <= fx <= x1 and y0 <= fy <= y1):
+                        ok = False
+                        break
+            out.append(ok)
+        return out
+
+    def _open(self, s, tr=_CUR):
+        tr = self._tr(tr)
+        if tr is None or not tr.mask:
+            return True
+        n = len(tr.mask)
+        return tr.mask[int((s % tr.per) / tr.per * n) % n]
+
+    def _free_run(self, d, limit=2000.0):
+        """How far it can walk from where it is, in direction d, before the edge is covered."""
+        if self.track is None:
+            return limit
+        far = 0.0
+        while far < limit and far < self.track.per:
+            if not self._open(self.s + d * (far + MASK_STEP)):
+                break
+            far += MASK_STEP
+        return far
+
+    def _perch_for(self, i):
+        wid, rect = self._wins[i]
+        p = Perch(wid, rect)
+        p.mask = self._mask(p, [r for _, r in self._wins[:i]])
+        return p
+
+    def _floor_below(self, x, y):
+        """The highest surface under the point: the top of a window, or the floor.
+        Returns (its y, its Perch or None)."""
+        k = self.k
+        best = (self.B, None)
+        for i, (wid, (x0, y0, x1, y1)) in enumerate(self._wins):
+            if not (y < y0 < best[0] and x0 + 40 * k <= x <= x1 - 40 * k):
+                continue
+            p = self._perch_for(i)
+            if self._open(min(max(x - x0, 0.0), p.w), p):
+                best = (y0, p)
+        return best
+
+    def _ceiling_above(self, x, y):
+        """The underside of a window above the point that it could web up to, or None."""
+        k = self.k
+        best = None
+        for i, (wid, (x0, y0, x1, y1)) in enumerate(self._wins):
+            if not (x0 + 55 * k <= x <= x1 - 55 * k and y1 < y - 150 * k):
+                continue
+            if best is not None and y1 <= best.y1:
+                continue
+            p = self._perch_for(i)
+            if self._open(self._s_at(p, x, "ceiling"), p):
+                # nothing in front of the window may cross the thread's way up
+                if all(not (fx0 <= x <= fx1 and fy0 < y and fy1 > y1)
+                       for _, (fx0, fy0, fx1, fy1) in self._wins[:i]):
+                    best = p
+        return best
+
+    def _floor_y(self, tr):
+        return self.B if tr is None else tr.y0
+
+    def _fall_off(self, now):
+        """The window it was on (or hanging from) closed, moved away or got covered."""
+        self._cut_thread(now)
+        self.jet = None
+        self.spin = 0.0
+        self._drop(now)
 
     def _to_screen(self, mx, my):
         k, d = self.k, self.dir
@@ -457,8 +707,17 @@ class Spider:
 
     def _arrive(self, now):
         k = self.k
+        if self._climb_wish:
+            self._climb_wish = False
+            p = self._ceiling_above(self.x, self.oy) if self.track is None else None
+            if p is not None and self._edge()[0] == 0:
+                self._stand(now, 0.6)      # a look up first
+                self.until = now + 0.6
+                self._climb_next = p
+                return
         cs, dist = self._top_corner()
-        if self.web is None and abs(dist) < 26 * k and random.random() < 0.75:
+        if (self.track is None and self.web is None and abs(dist) < 26 * k
+                and random.random() < 0.75):
             self._stand(now, 5.6, "web")
             self.web_corner = 1 if cs < self.pw + self.ph + 1 else 0    # 1 = top right
             return
@@ -473,12 +732,22 @@ class Spider:
 
     def _next(self, now):
         k = self.k
+        if self.track is not None:
+            self._next_on_window(now)
+            return
         edge, along, ln = self._edge()
         r = random.random()
-        if edge == 2 and min(along, ln - along) > 130 * k and r < 0.24:
+        if edge == 2 and min(along, ln - along) > 130 * k and r < 0.24 and self._silk_room():
             self._silk_start(now)
             return
-        if r > 0.92 and self._jet_plan():
+        if edge == 0 and r < 0.4 and self._wins:
+            p = self._ceiling_above(self.x, self.oy)
+            if p is not None:
+                self._climb_start(now, p)
+                return
+            if self._walk_under_window(now):
+                return
+        if r > (0.86 if self._wins else 0.92) and self._jet_plan():
             self.mode, self.until = "crouch", now + 0.45
             return
         if random.random() < 0.3:
@@ -489,6 +758,57 @@ class Spider:
         cs, dist = self._top_corner()
         if self.web is None and 60 * k < dist * self.dir < 900 * k and random.random() < 0.3:
             self.todo = dist * self.dir      # head for the corner, to spin a web there
+
+    def _walk_under_window(self, now):
+        """Head along the floor to a spot under a window, to web up to it from there."""
+        k = self.k
+        spots = []
+        for wid, (x0, y0, x1, y1) in self._wins:
+            if x1 - x0 < 200 * k:
+                continue
+            x = random.uniform(x0 + 70 * k, x1 - 70 * k)
+            if self.L + 50 * k < x < self.R - 50 * k and self._ceiling_above(x, self.B) is not None:
+                spots.append(x)
+        if not spots:
+            return False
+        x = random.choice(spots)
+        d = 1 if x > self.x else -1
+        if abs(x - self.x) < 40 * k:
+            return False
+        self._face(d, now)
+        self.mode, self.todo, self.speed = "walk", abs(x - self.x), 34
+        self._climb_wish = True
+        return True
+
+    def _silk_room(self):
+        """Enough drop under it for the thread?"""
+        x, y = self._to_screen(*SPINNERET)
+        return self._floor_below(x, y)[0] - y > 230 * self.k
+
+    def _next_on_window(self, now):
+        """On a window: wander along it, drop off on a thread, or jet somewhere else."""
+        k = self.k
+        edge = self._edge()[0]
+        r = random.random()
+        if edge == 2 and r < 0.3 and min(self._free_run(1), self._free_run(-1)) > 60 * k \
+                and self._silk_room():
+            self._silk_start(now)
+            return
+        if r > 0.72 and self._jet_plan():
+            self.mode, self.until = "crouch", now + 0.45
+            return
+        if self._free_run(self.dir) < 70 * k or random.random() < 0.3:
+            self._face(-self.dir, now)
+        room = self._free_run(self.dir) - 40 * k
+        if room < 25 * k:
+            if self._jet_plan():
+                self.mode, self.until = "crouch", now + 0.45
+            else:
+                self._fall_off(now)        # boxed in: hop off
+            return
+        self.mode = "walk"
+        self.todo = min(random.uniform(120, 420) * k, room)
+        self.speed = 34
 
     def _think(self, now):
         k = self.k
@@ -519,11 +839,16 @@ class Spider:
         if self.mode == "crouch" and now >= self.until:
             self._jet_launch(now)
         elif self.mode == "stand" and now >= self.until:
+            if self._climb_next is not None:
+                p, self._climb_next = self._climb_next, None
+                self._climb_start(now, p)
+                return
             self._next(now)
 
     # ---------- off the surface: silk, jump jets ----------
     def _release(self, pin_m):
         """Let go of the surface, pinned by a model point at wherever it is right now."""
+        self._climb_wish, self._climb_next = False, None
         self.pin_m = pin_m
         self.pin_s = self._to_screen(*pin_m)
         self.rot_base = self.rot_goal = self.rot
@@ -534,7 +859,7 @@ class Spider:
     def _attach(self, s, now):
         """Back on the surface at s, without a visible jump."""
         ox, oy = self.ox, self.oy
-        self.s = s % self.per
+        self.s = s % self._per()
         nx, ny, _ = self._surface(self.s)
         self.snap_x, self.snap_y = ox - nx, oy - ny
         self.swing = self.swing_v = self.lag = self.lag_v = 0.0
@@ -542,30 +867,56 @@ class Spider:
         self.phase = WALK_DUTY / 2
 
     def _silk_start(self, now):
+        """Let itself down on a thread from a ceiling: the screen's top or a window's underside."""
+        k = self.k
+        self.silk_perch = self.track
         self._release(SPINNERET)
         self.mode, self.silk_state = "silk", "out"
         self.silk_x, self.silk_y = self.pin_s
         self.silk_y0 = self.silk_y
-        self.silk_goal = self.T + random.uniform(0.22, 0.58) * self.ph
-        self.silk_top = float(self.top)
+        fy, self.silk_land = self._floor_below(self.silk_x, self.silk_y)
+        gap = fy - self.silk_y
+        self.silk_goal = self.silk_y + min(random.uniform(0.25, 0.62) * gap, gap - 110 * k)
+        self.silk_top = self._anchor_y()
         self.silk_t0 = now
         self.silk_v = 0.0
         self.silk_on = True
         self._retract = None
         self.spin = 0.0
 
+    def _climb_start(self, now, perch):
+        """Shoot a thread up to the underside of a window and climb it."""
+        k = self.k
+        self.silk_perch = perch
+        self.silk_land = self.track
+        self._release(SPINNERET)
+        self.mode, self.silk_state = "silk", "shoot"
+        self.silk_x, self.silk_y = self.pin_s
+        self.silk_y0 = perch.y1 + (BH + 0.7) * k     # its spinneret, once it hangs underneath
+        self.silk_top = self.silk_y
+        self.silk_t0 = now
+        self.silk_v = 0.0
+        self.silk_on = True
+        self._retract = None
+        self.spin = 0.0
+        self._spin_at = 1e18
+
+    def _anchor_y(self):
+        return float(self.top) if self.silk_perch is None else self.silk_perch.y1
+
     def _cut_thread(self, now):
         if self.silk_on:
-            self._retract = (self.silk_x, self.silk_y, now)
+            self._retract = (self.silk_x, self.silk_y, now, self.silk_top)
         self.silk_on = False
 
     def _silk_floor(self):
         """How far down the thread end may go: no lower than the floor allows, and not
         that low until the body has swung round to land on its feet."""
         k = self.k
+        fy = self._floor_y(self.silk_land)
         if abs(self.rot_base) < 0.5:
-            return self.B - SPINNERET[1] * k + 1.5
-        return self.B - 68 * k
+            return fy - SPINNERET[1] * k + 1.5
+        return fy - 68 * k
 
     def _silk_step(self, now, dt):
         k = self.k
@@ -575,6 +926,17 @@ class Spider:
         bob = 0.0
         want = 0.0
         self.rot_goal, self.rot_rate, dg = math.pi / 2 * self.dir, 5.0, 1.0
+        fy = self._floor_y(self.silk_land)
+        if st == "shoot":                     # the line flies up; it is still standing
+            u = (now - self.silk_t0) / 0.32
+            self.silk_top = _lerp(self.silk_y, self._anchor_y(), _smooth(min(u, 1.0)))
+            self.rot_goal, self.rot_rate = self.rot_base, 0.0
+            if u >= 1.25:
+                self.silk_state = "up"
+                self.silk_top = self._anchor_y()
+            self.pin_s = (self.silk_x, self.silk_y)
+            self._dg_goal = 0.0
+            return
         if st == "out":
             want = 70 * k * fast
             if self.silk_y >= self.silk_goal:
@@ -600,19 +962,21 @@ class Spider:
                 self.silk_y, want, self.silk_v = self.silk_y0, 0.0, 0.0
                 if abs(_angdiff(math.pi, self.rot_base)) < 0.08:
                     self.silk_on = False
-                    self._attach(self.pw + self.ph + (self.R - self.x), now)
+                    self.track = self.silk_perch
+                    self._attach(self._s_at(self.track, self.x, "ceiling"), now)
                     self._stand(now, random.uniform(1.5, 3.0))
                     return
         elif st == "down":
             want = 95 * k * fast
-            if self.B - self.silk_y < 72 * k:
+            if fy - self.silk_y < 72 * k:
                 self.rot_goal, self.rot_rate = 0.0, 6.0
                 dg = 0.0
                 if abs(self.rot_base) < 0.5:
-                    want = max(30 * k, min(want, (self.B - self.oy) * 5))
-            if abs(self.rot_base) < 0.2 and self.oy >= self.B - 1:
+                    want = max(30 * k, min(want, (fy - self.oy) * 5))
+            if abs(self.rot_base) < 0.2 and self.oy >= fy - 1:
                 self._cut_thread(now)
-                self._attach(min(max(self.ox - self.L, 45 * k), self.pw - 45 * k), now)
+                self.track = self.silk_land
+                self._attach(self._s_at(self.track, self.ox, "floor"), now)
                 self.settle_t0, self.settle_s = now, 0.35
                 self._stand(now, random.uniform(1.5, 3.5))
                 return
@@ -622,32 +986,73 @@ class Spider:
                 self.spin = 0.0
         self.silk_v += (want - self.silk_v) * min(1.0, dt * 4)
         self.silk_y = min(self.silk_y + self.silk_v * dt, self._silk_floor())
+        if st == "out" and self.silk_y >= fy - 110 * k:      # don't go down past what's below
+            self.silk_goal = min(self.silk_goal, self.silk_y)
         sway = 0.07 * math.sin(now * 1.3) + 0.03 * math.sin(now * 2.9)
         self.rot_goal += sway * (1 if st != "up" or self.silk_y - self.silk_y0 > 34 * k else 0)
         self.pin_s = (self.silk_x, self.silk_y + bob * k)
         self._dg_goal = dg
-        e = 0 if st == "down" else 2
-        self.s = (min(max(self.x - self.L, 45 * k), self.pw - 45 * k) if e == 0
-                  else self.pw + self.ph + (self.R - self.x))
+        if st == "down" and fy - self.silk_y < 72 * k:      # feet reach for where it lands
+            self.track = self.silk_land
+            self.s = self._s_at(self.track, self.x, "floor")
+        else:
+            self.track = self.silk_perch
+            self.s = self._s_at(self.track, self.x, "ceiling")
 
     def _jet_plan(self):
-        """Pick somewhere on another edge to fly to. False if nothing suitable."""
+        """Pick somewhere to fly to: another screen edge or a window. False if nothing suits."""
+        if self._wins and random.random() < (0.5 if self.track is not None else 0.65):
+            if self._jet_plan_window():
+                return True
         k = self.k
-        e0 = self._edge()[0]
+        e0 = self._edge()[0] if self.track is None else -1
         x0, y0 = self.x, self.y
         for _ in range(12):
-            s2 = (self.s + random.choice((-1, 1)) * random.uniform(0.16, 0.5) * self.per) % self.per
-            e, along, ln = self._edge(s2)
+            if self.track is None:
+                s2 = (self.s + random.choice((-1, 1)) * random.uniform(0.16, 0.5) * self.per) % self.per
+            else:
+                s2 = random.uniform(0, self.per)
+            e, along, ln = self._edge(s2, None)
             if e == e0 or min(along, ln - along) < 70 * k:
                 continue
-            sx, sy, ang = self._surface(s2)
+            sx, sy, ang = self._surface(s2, None)
             x1, y1 = sx + math.sin(ang) * BH * k, sy - math.cos(ang) * BH * k
             dist = math.hypot(x1 - x0, y1 - y0)
             if dist < 260 * k:
                 continue
             self.jet_s = s2
+            self._jet_track = None
             self._jet_to = (x1, y1, ang, dist)
             return True
+        return False
+
+    def _jet_plan_window(self):
+        """Somewhere on the top (now and then a side) of a window it can see."""
+        k = self.k
+        x0, y0 = self.x, self.y
+        order = list(range(len(self._wins)))
+        random.shuffle(order)
+        for i in order:
+            if self.track is not None and self._wins[i][0] == self.track.wid:
+                continue
+            p = self._perch_for(i)
+            for _ in range(6):
+                e = 0 if random.random() < 0.75 else random.choice((1, 3))
+                ln = p.w if e == 0 else p.h
+                if ln < 170 * k:
+                    continue
+                s2 = (0.0, p.w, p.w + p.h, 2 * p.w + p.h)[e] + random.uniform(70 * k, ln - 70 * k)
+                if not all(self._open(s2 + d * j * 15 * k, p) for d in (-1, 1) for j in range(4)):
+                    continue
+                sx, sy, ang = self._surface(s2, p)
+                x1, y1 = sx + math.sin(ang) * BH * k, sy - math.cos(ang) * BH * k
+                dist = math.hypot(x1 - x0, y1 - y0)
+                if dist < 180 * k:
+                    continue
+                self.jet_s = s2
+                self._jet_track = p
+                self._jet_to = (x1, y1, ang, dist)
+                return True
         return False
 
     def _jet_launch(self, now):
@@ -661,11 +1066,15 @@ class Spider:
 
     def _jet_step(self, now, dt):
         x0, y0, x1, y1, r0, dr, t0, secs, bulge = self.jet
+        if self._jet_track is not None:      # the window may have moved since take-off
+            sx, sy, ang = self._surface(self.jet_s, self._jet_track)
+            x1, y1 = sx + math.sin(ang) * BH * self.k, sy - math.cos(ang) * BH * self.k
         u = (now - t0) / secs
         if u >= 1:
             self.rot_base = self.rot = r0 + dr
             self.pin_s = (x1, y1)
             self.ox, self.oy = x1 - math.sin(self.rot) * BH * self.k, y1 + math.cos(self.rot) * BH * self.k
+            self.track = self._jet_track
             self._attach(self.jet_s, now)
             self.settle_t0, self.settle_s = now, 0.6
             self.dust_t0, self.dust_s = now, 0.25
@@ -763,14 +1172,16 @@ class Spider:
             pass
         k = self.k
         self._update_frame(0.0)
-        rem = self.B - self.oy
-        if rem < 8 * k and abs(self.rot) < 0.5:      # already standing on the taskbar
-            self._land(now, 0.3)
+        fy, ftr = self._floor_below(self.ox, self.oy - 10 * k)
+        rem = fy - self.oy
+        if rem < 8 * k and abs(self.rot) < 0.5:      # already standing on the taskbar or a window
+            self._land(now, 0.3, ftr)
             return
         rot = self.rot
         self._release((0.0, BH))
         self.rot_base = rot
         self.mode = "fall"
+        self.track = None
         self.silk_t0 = now
         self.fvx = max(-900.0, min(900.0, self.wvx * 0.7))
         self.fvy = max(-450.0, min(350.0, self.wvy * 0.5))
@@ -786,19 +1197,22 @@ class Spider:
         self.mode, self.silk_state = "catch", "fire"
         self.silk_x, self.silk_y = self.pin_s
         self.silk_top = self.silk_y
+        self.silk_perch = None
+        self.silk_land = self._floor_below(self.silk_x, self.silk_y + BH * self.k)[1]
         self.silk_t0 = now
         self.silk_on = True
         self._retract = None
         self._quip(CATCH_QUIPS, 1.6)
 
-    def _land(self, now, strength):
+    def _land(self, now, strength, tr=None):
         self.mode = "land"
+        self.track = tr
         self._cut_thread(now)
         self.land_t0 = now
         self.land_s = strength
         if strength > 0.28:
             self.dust_t0, self.dust_s = now, strength
-        self._attach(min(max(self.ox - self.L, 45 * self.k), self.pw - 45 * self.k), now)
+        self._attach(self._s_at(tr, self.ox, "floor"), now)
         self.snap_y = 0.0
         self.fvx = self.fvy = 0.0
         self._glaring = False
@@ -863,19 +1277,20 @@ class Spider:
             lo, hi = self.left + 48 * k, self.right - 48 * k
             if not lo <= x <= hi:
                 x, self.fvx = min(max(x, lo), hi), 0.0
+            fy, ftr = self._floor_below(x, y + BH * k * 0.5)
             y += self.fvy * dt
             self.rot_rate = 9.0
-            rem = self.B - BH * k - y
+            rem = fy - BH * k - y
             if self._will_catch and now - self.silk_t0 > 0.24 and rem > 150 * k:
                 self.pin_s = (x, y)
                 self._update_frame(0.0)
                 self._catch(now)
             elif rem <= 0:
-                self.pin_s = (x, self.B - BH * k)
+                self.pin_s = (x, fy - BH * k)
                 self.rot_base = self.rot = 0.0
                 self.swing = self.swing_v = 0.0
                 self._update_frame(0.0)
-                self._land(now, min(1.0, max(0.3, self.fvy / (1100 * k))))
+                self._land(now, min(1.0, max(0.3, self.fvy / (1100 * k))), ftr)
                 return
             else:
                 self.pin_s = (x, y)
@@ -892,20 +1307,23 @@ class Spider:
                 want = 150 * k
             self.fvy += (want - self.fvy) * min(1.0, dt * 7)
             self.fvx = 0.0
-            near = self.B - self.silk_y
+            fy = self._floor_y(self.silk_land)
+            near = fy - self.silk_y
             if near < 80 * k:
                 self.rot_goal, dg = 0.0, 0.0
-                self.fvy = max(45 * k, min(self.fvy, (self.B - self.oy) * 4))
+                self.fvy = max(45 * k, min(self.fvy, (fy - self.oy) * 4))
             self.silk_y = min(self.silk_y + self.fvy * dt, self._silk_floor())
             bounce = 10 * k * math.exp(-3.2 * t) * math.sin(11 * t) if t > 0.14 else 0.0
             self.rot_goal += 0.12 * math.exp(-1.2 * t) * math.sin(5 * t) + 0.04 * math.sin(now * 1.7)
             self.pin_s = (self.silk_x, self.silk_y + bounce)
-            if abs(self.rot_base) < 0.25 and self.oy >= self.B - 1:
-                self._land(now, 0.25)
+            if abs(self.rot_base) < 0.25 and self.oy >= fy - 1:
+                self._land(now, 0.25, self.silk_land)
                 return
         self._dg_goal = dg
-        if self.mode in ("fall", "catch"):
-            self.s = min(max(self.x - self.L, 45 * k), self.pw - 45 * k)
+        if self.mode in ("fall", "catch"):     # feet reach for what it will land on
+            self.track = (self.silk_land if self.mode == "catch"
+                          else self._floor_below(self.x, self.y + BH * k * 0.5)[1])
+            self.s = self._s_at(self.track, self.x, "floor")
 
         # how fast it is being moved, and the pendulum swing that drives
         dt = max(dt, 1e-3)
@@ -999,6 +1417,7 @@ class Spider:
                     self.web.deiconify()
                 self.hidden = False
 
+        self._poll_windows(now)
         self._dg_goal = 0.0
         moving = False
         if self.mode in ("held", "fall", "catch"):
@@ -1021,9 +1440,11 @@ class Spider:
                 want = min(self.speed, max(12.0, self.todo / k * 4.0))
                 self.vel += (want - self.vel) * min(1.0, dt * 7)
                 step = min(self.vel * k * dt, self.todo)
+                if self.track is not None and not self._open(self.s + self.dir * (step + 40 * k)):
+                    step, self.todo = 0.0, 0.0      # the rest of this edge is covered
                 if self.amp < 0.05:
                     self.phase = WALK_DUTY / 2
-                self.s = (self.s + self.dir * step) % self.per
+                self.s = (self.s + self.dir * step) % self._per()
                 self.todo -= step
                 stride = _lerp(WALK_STRIDE, RUN_STRIDE, self.runb) * k
                 self.phase += step / stride
@@ -1066,12 +1487,12 @@ class Spider:
         if self.silk_on:
             seg = (self.silk_x, self.silk_top, self.pin_s[1])
         elif self._retract is not None:
-            x, yb, t0 = self._retract
+            x, yb, t0, top = self._retract
             u = (now - t0) / 0.4
             if u >= 1:
                 self._retract = None
             else:
-                seg = (x, self.top, _lerp(yb, self.top, _smooth(u)))
+                seg = (x, top, _lerp(yb, top, _smooth(u)))
         self._silk_seg = seg
         if seg is None or seg[2] - seg[1] < 2:
             if self._thread_geom is not None and self.thread is not None:
@@ -1644,7 +2065,7 @@ class Spider:
         lens = Hd([(lx + 2.5, ly)])[0]
 
         # soft shadow under the feet, on the floor only
-        on_floor = mode not in FREE_MODES and abs(self.rot) < 0.2 and abs(self.oy - self.B) < 2 * k
+        on_floor = mode not in FREE_MODES and abs(self.rot) < 0.2
         if on_floor and feet_x:
             sx = sum(feet_x) / len(feet_x)
             sr = 30 + 3.2 * len(feet_x) - 1.2 * hop_air
