@@ -532,9 +532,12 @@ class Spider:
             rect, front = got
             if rect != p.rect():
                 self._move_perch(p, rect)
+                self._wins = [(w, rect if w == p.wid else r) for w, r in self._wins]
             key = (rect, tuple(front), self.left, self.top, self.right, self.bottom)
             if key != p.mask_key:
                 p.mask, p.mask_key = self._mask(p, front), key
+        if gone:                                  # forget them now, not at the next full list
+            self._wins = [w for w in self._wins if w[0] not in gone]
         if self.silk_land is not None and self.silk_land.wid in gone:
             self.silk_land = None                 # what it was going to land on has gone
         need = (self.track if self.mode not in FREE_MODES else
