@@ -9,13 +9,13 @@ An update is downloaded by the app itself, so neither Windows SmartScreen nor ma
 Gatekeeper asks about it again. The swap happens in a small script started just before the
 app quits: it waits for the app to close, puts the new copy in place and starts it.
 """
-import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +24,7 @@ from typing import Callable, Optional
 from custodia import __version__
 
 REPO = "thaqif0709/custodia"
-API = f"https://api.github.com/repos/{REPO}/releases"
+DOWNLOAD = f"https://github.com/{REPO}/releases/download"
 STABLE, TESTING = "stable", "testing"
 
 try:                                    # written by the build (see the workflows)
@@ -97,56 +97,68 @@ def _ssl_context():
     return _SSL
 
 
-def _get(url: str, timeout=20):
-    req = urllib.request.Request(url, headers={"User-Agent": "Custodia-updater",
-                                               "Accept": "application/vnd.github+json"})
+def _get(url: str, timeout=20, method="GET", headers=None):
+    h = {"User-Agent": "Custodia-updater"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, headers=h, method=method)
     return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
 
 
-def _asset(release: dict, name: str) -> Optional[dict]:
-    for a in release.get("assets", []):
-        if a.get("name") == name:
-            return a
-    return None
+def _size(url: str) -> int:
+    """The size of a release file, or 0 if it isn't there. Asks for its first byte: the
+    file host refuses HEAD requests, and the reply to a range says the whole size."""
+    try:
+        with _get(url, headers={"Range": "bytes=0-0"}) as r:
+            total = (r.headers.get("Content-Range") or "").rpartition("/")[2]
+            if total.isdigit():
+                return int(total)
+            return int(r.headers.get("Content-Length") or 0) if r.status == 200 else 0
+    except (OSError, ValueError):
+        return 0
 
 
 def check(channel: str) -> Optional[Update]:
     """The update to install for this channel, or None when this copy is current.
-    Network problems raise OSError (or ValueError for a garbled answer)."""
+    Network problems raise OSError (or ValueError for a garbled answer).
+
+    Only plain github.com release links are used, never api.github.com: the API lets an app
+    that doesn't sign in make 60 requests an hour per network, and a shared or busy network
+    used that up ("HTTP Error 403: rate limit exceeded")."""
     if channel == TESTING:
         try:
-            with _get(f"{API}/tags/latest-build") as r:
-                rel = json.load(r)
+            with _get(f"{DOWNLOAD}/latest-build/{STAMP}") as r:
+                commit = r.read(200).decode("ascii", "ignore").strip()
         except urllib.error.HTTPError as ex:
-            if ex.code == 404:
+            if ex.code == 404:              # no test build yet
                 return None
             raise
-        stamp, asset = _asset(rel, STAMP), _asset(rel, ASSET)
-        if not stamp or not asset:
-            return None
-        with _get(stamp["browser_download_url"]) as r:
-            commit = r.read(200).decode("ascii", "ignore").strip()
         if not commit or commit == COMMIT:
             return None
-        return Update(f"test build {commit[:7]}", asset["browser_download_url"],
-                      int(asset.get("size") or 0), TESTING)
+        url = f"{DOWNLOAD}/latest-build/{ASSET}"
+        return Update(f"test build {commit[:7]}", url, _size(url), TESTING)
     try:
-        with _get(f"{API}/latest") as r:
-            rel = json.load(r)
+        # .../releases/latest redirects to .../releases/tag/v1.2.3
+        with _get(f"https://github.com/{REPO}/releases/latest", method="HEAD") as r:
+            final = r.geturl()
     except urllib.error.HTTPError as ex:
-        if ex.code == 404:              # nothing released yet
+        if ex.code == 404:                  # nothing released yet
             return None
         raise
-    tag, asset = rel.get("tag_name", ""), _asset(rel, ASSET)
-    if not asset:
+    if "/releases/tag/" not in final:
+        return None
+    tag = urllib.parse.unquote(final.rsplit("/releases/tag/", 1)[1].split("?")[0].strip("/"))
+    if not tag:
         return None
     # A test build of the same version moves to the release too, so it lands on stable.
     newer = _vtuple(tag) > _vtuple(VERSION) or (
         _vtuple(tag) == _vtuple(VERSION) and CHANNEL != STABLE)
     if not newer:
         return None
-    return Update(tag.lstrip("vV"), asset["browser_download_url"],
-                  int(asset.get("size") or 0), STABLE)
+    url = f"{DOWNLOAD}/{urllib.parse.quote(tag)}/{ASSET}"
+    size = _size(url)
+    if not size:                            # the release has no file for this system (yet)
+        return None
+    return Update(tag.lstrip("vV"), url, size, STABLE)
 
 
 def download(update: Update, progress: Optional[Callable[[int, int], None]] = None) -> Path:
@@ -158,6 +170,8 @@ def download(update: Update, progress: Optional[Callable[[int, int], None]] = No
     part = dest.with_name(dest.name + ".part")
     got = 0
     with _get(update.url, timeout=60) as r, open(part, "wb") as f:
+        if not update.size:
+            update.size = int(r.headers.get("Content-Length") or 0)
         while True:
             chunk = r.read(1 << 16)
             if not chunk:
