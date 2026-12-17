@@ -463,7 +463,8 @@ class Spider:
 
     def _surface(self, s, tr=_CUR):
         """Where the body rides at s: the middle of a chord, and the chord's angle. Round a
-        window's outside corner it pivots on the corner instead, tipping over it."""
+        window's outside corner it keeps to the edge and tips over the corner as it goes
+        (it used to jump onto the corner point and spin there, a visible hop)."""
         tr = self._tr(tr)
         if tr is None:
             a = CHORD * self.k
@@ -475,10 +476,22 @@ class Spider:
         for i, c in enumerate((0.0, tr.w, tr.w + tr.h, 2 * tr.w + tr.h)):
             d = (s - c + per / 2) % per - per / 2
             if abs(d) < a:
-                x, y = tr.pt(c)
+                x, y = tr.pt(s)
                 return x, y, EDGE_ANG[i - 1] + math.pi / 2 * _smooth((d + a) / (2 * a))
         x, y = tr.pt(s)
         return x, y, EDGE_ANG[self._edge(s, tr)[0]]
+
+    def _corner_pace(self):
+        """Slower round a window's outside corner: the body swings over it as it turns, so
+        at full pace it would whip round."""
+        tr = self.track
+        if tr is None:
+            return 1.0
+        a = min(CHORD * self.k, tr.w / 2 - 1, tr.h / 2 - 1)
+        per = tr.per
+        near = min(abs((self.s - c + per / 2) % per - per / 2)
+                   for c in (0.0, tr.w, tr.w + tr.h, 2 * tr.w + tr.h))
+        return _lerp(0.45, 1.0, _smooth((near - a * 0.5) / (a * 1.2)))
 
     def _s_at(self, tr, x, side):
         """Distance round a track to the point at screen x on its floor or its ceiling."""
@@ -1440,7 +1453,7 @@ class Spider:
             if (self.mode in ("walk", "patrol", "run") and self.todo > 0 and self.speed > 0
                     and turned and not held_up):
                 # ease in from a standstill, ease out when arriving
-                want = min(self.speed, max(12.0, self.todo / k * 4.0))
+                want = min(self.speed, max(12.0, self.todo / k * 4.0)) * self._corner_pace()
                 self.vel += (want - self.vel) * min(1.0, dt * 7)
                 step = min(self.vel * k * dt, self.todo)
                 if self.track is not None and not self._open(self.s + self.dir * (step + 40 * k)):

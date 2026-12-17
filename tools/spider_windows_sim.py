@@ -5,6 +5,7 @@ checks; the Mac test uses real windows instead).
     python tools/spider_windows_sim.py [--shots DIR] [--wander SECONDS]
 """
 import argparse
+import math
 import os
 import random
 import sys
@@ -240,7 +241,25 @@ sp.mode, sp.dir = "walk", 1
 sp.s = sp._s_at(sp.track, 1000, "floor")
 sp.todo, sp.speed = 260 * k, 60
 pump(0.2)
-until(lambda: sp.todo <= 0, 12, "walking round the corner")
+steps, frames = [], []
+last_xy = [sp.x, sp.y]
+t_end = time.time() + 12
+while sp.todo > 0 and time.time() < t_end:
+    root.update()
+    steps.append(math.hypot(sp.x - last_xy[0], sp.y - last_xy[1]))
+    if os.environ.get("CORNER_DEBUG") and steps[-1] > 0:
+        print(f"  step {steps[-1]:.1f} s={sp.s:.0f} edge={sp._edge()[0]} rot={sp.rot:.2f}")
+    last_xy[:] = sp.x, sp.y
+    if args.shots and len(steps) % 6 == 0:
+        frames.append(f"/tmp/corner-{len(frames):03d}.png")
+        os.system(f"import -window root -crop 360x300+880+420 {frames[-1]}")
+    time.sleep(0.01)
+check("rounds the corner smoothly (no hop)", max(steps[1:]) < 6 * k,
+      f"biggest step between frames {max(steps[1:]):.1f}px")
+if frames:
+    from PIL import Image
+    ims = [Image.open(f).convert("RGB") for f in frames]
+    ims[0].save(f"{args.shots}/corner.gif", save_all=True, append_images=ims[1:], duration=60, loop=0)
 check("walked round the corner onto the side", sp._edge()[0] == 1 and abs(sp.ox - 1100) < 2
       and abs(sp.rot - 1.5708) < 0.2, f"edge={sp._edge()[0]} x={sp.ox:.0f} rot={sp.rot:.2f}")
 shot("down-the-side")
