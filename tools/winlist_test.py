@@ -17,7 +17,7 @@ if len(sys.argv) > 2 and sys.argv[1] == "--helper":
     cmd_file = sys.argv[2]
     r = tk.Tk()
     r.title("winlist test window")
-    r.geometry("700x380+300+300")
+    r.geometry("600x300+200+120")
     tk.Label(r, text="winlist test window").pack(expand=True)
     seen = [""]
 
@@ -29,7 +29,7 @@ if len(sys.argv) > 2 and sys.argv[1] == "--helper":
         if c != seen[0]:
             seen[0] = c
             if c == "move":
-                r.geometry("700x380+500+360")
+                r.geometry("600x300+400+180")
             elif c == "quit":
                 r.destroy()
                 return

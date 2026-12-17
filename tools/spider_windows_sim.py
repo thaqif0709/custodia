@@ -37,6 +37,8 @@ def fake_window(wid):
 
 
 winlist.windows = fake_windows
+# The checks below are laid out for a 1440x960 screen; CI machines can be smaller.
+spider_mod.work_area = lambda root: (0, 0, 1440, 960)
 winlist.window = fake_window
 spider_mod.winlist = winlist
 
