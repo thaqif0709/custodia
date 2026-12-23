@@ -89,6 +89,8 @@ jobs:
           codesign --force --deep -s - dist/Custodia.app
           ditto -c -k --keepParent dist/Custodia.app dist/Custodia-macOS.zip
           cp install-mac.sh dist/install-mac.sh
+      - name: The release zip passes the Zip Slip guards (so it installs and updates)
+        run: python tools/zipslip_test.py dist/Custodia-macOS.zip
       - name: Check the app starts
         run: |
           # the update check must work (certificates); GitHub's rate limit on a shared

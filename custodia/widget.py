@@ -15,6 +15,7 @@ import psutil
 
 from custodia import __version__, config, history, notify, scanner, security, startup, tray, updater
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
+from custodia import archives
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
 from custodia import characters, glassui, macmenu, macos, themes
@@ -1599,12 +1600,45 @@ class CustodiaWidget:
             config.save(self.cfg)
             scanner.open_windows_security()
         elif ev.ok:
-            self.status.config(text=f"\u2713 Download checked: {name} is clean", fg=GOOD)
-            if self.mascot is not None:
-                self.mascot.say(f"\u2713 {self._short(name)} is clean", 4)
+            self._check_archive(ev.target, name)
         else:
             self.status.config(text=f"Couldn't check {name} (code {ev.code})", fg=WARN)
         self._next_download()
+
+    def _check_archive(self, path, name):
+        """After the virus scan: a zip or tar (also zip-based files such as .jar, .apk and
+        PyTorch/Keras models) must not unpack anything outside its folder (Zip Slip)."""
+        def work():
+            try:
+                bad = archives.unsafe_entries(path)
+            except OSError:
+                bad = []                      # damaged: the unpacker will refuse it anyway
+            self.ui(lambda: self._archive_checked(path, name, bad))
+        threading.Thread(target=work, daemon=True, name="zip-slip-check").start()
+
+    def _archive_checked(self, path, name, bad):
+        if not bad:
+            self.status.config(text=f"\u2713 Download checked: {name} is clean", fg=GOOD)
+            if self.mascot is not None:
+                self.mascot.say(f"\u2713 {self._short(name)} is clean", 4)
+            return
+        text = f"Unsafe archive in downloads: {name}"
+        detail = ("Unpacking it would put files outside its folder (Zip Slip), which can "
+                  "overwrite files elsewhere on this computer. Don't unzip or load it.\n\n"
+                  + archives.describe(bad))
+        history.add("download", history.THREATS, target=path, threats=1,
+                    text=f"{text}: {archives.describe(bad, 1)}")
+        self._history_changed()
+        self.status.config(text=text, fg=BAD)
+        self.shield.config(fg=BAD)
+        if self.mascot is not None:
+            self.mascot.alarm("Booby-trapped archive!", 10)
+        notify.toast("Unsafe archive", f"{name}\nIt would unpack files outside its folder. "
+                     "Don't unzip or load it.")
+        self.cfg["last_scan"] = {"time": dt.datetime.now().isoformat(timespec="seconds"),
+                                 "result": text, "ok": False, "threats": 1}
+        config.save(self.cfg)
+        self._dialog(messagebox.showwarning, "Custodia - unsafe archive", f"{name}\n\n{detail}")
 
     # ---------- desktop character ----------
     def _start_mascot(self, x=None, direction=None):

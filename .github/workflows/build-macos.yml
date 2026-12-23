@@ -12,6 +12,7 @@ on:
       - "tools/mac_menubar_test.py"
       - "tools/mac_focus_test.py"
       - "tools/winlist_test.py"
+      - "tools/zipslip_test.py"
       - "tools/mac_spider_windows_test.py"
       - "install-mac.sh"
       - "requirements.txt"
@@ -102,6 +103,8 @@ jobs:
           plutil -replace CFBundleVersion -string "$V" dist/Custodia.app/Contents/Info.plist
           codesign --force --deep -s - dist/Custodia.app
           ditto -c -k --keepParent dist/Custodia.app dist/Custodia-macOS.zip
+      - name: Zip Slip guards (and the new app's zip passes them, so updates install)
+        run: python tools/zipslip_test.py dist/Custodia-macOS.zip
       - name: Launch the app and take screenshots
         run: |
           mkdir -p shots

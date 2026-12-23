@@ -199,6 +199,12 @@ def install(path: Path) -> None:
     """Start the swap. The caller must quit the app straight after this returns."""
     app, pid = target(), os.getpid()
     if IS_MAC:
+        from custodia import archives
+        bad = archives.unsafe_entries(path)      # Zip Slip: refuse before unpacking anything
+        if bad or archives.kind(path) != "zip":
+            path.unlink(missing_ok=True)
+            raise OSError("the downloaded update is not safe to unpack:\n"
+                          + (archives.describe(bad) if bad else "not a zip file"))
         stage = Path(tempfile.mkdtemp(prefix="custodia-update-"))
         subprocess.run(["/usr/bin/ditto", "-x", "-k", str(path), str(stage)], check=True)
         new = stage / "Custodia.app"
