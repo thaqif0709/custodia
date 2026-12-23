@@ -2469,8 +2469,10 @@ class CustodiaWidget:
 def main():
     if "--check-updates" in sys.argv:     # used by the builds' tests: one check, then exit
         try:
+            from custodia import signing
+            sig = signing.self_test()
             found = updater.check(updater.STABLE)
-            out = f"update check ok ({updater.describe()}): {found}"
+            out = f"update check ok ({updater.describe()}, {sig}): {found}"
         except Exception as ex:
             out = f"update check failed: {ex!r}"
         try:

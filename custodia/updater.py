@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from custodia import __version__
+from custodia import __version__, signing
 
 REPO = "thaqif0709/custodia"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download"
@@ -44,6 +44,7 @@ class Update:
     url: str
     size: int
     channel: str
+    sha256: str = ""    # from the update's signature: the download must match it
 
 
 def supported() -> bool:
@@ -117,6 +118,22 @@ def _size(url: str) -> int:
         return 0
 
 
+def _signed(update: Update, version: str) -> Update:
+    """With signing set up, an update counts only with a valid signature for this very file
+    and version; the fingerprint it names is checked again after the download."""
+    if not signing.PUBLIC_KEY:
+        return update
+    try:
+        with _get(update.url + ".sig") as r:
+            sig = r.read(4096)
+    except urllib.error.HTTPError as ex:
+        if ex.code == 404:
+            raise signing.SignatureError("the update isn't signed, so it won't be installed")
+        raise
+    update.sha256 = signing.verify(sig, ASSET, version)
+    return update
+
+
 def check(channel: str) -> Optional[Update]:
     """The update to install for this channel, or None when this copy is current.
     Network problems raise OSError (or ValueError for a garbled answer).
@@ -135,7 +152,7 @@ def check(channel: str) -> Optional[Update]:
         if not commit or commit == COMMIT:
             return None
         url = f"{DOWNLOAD}/latest-build/{ASSET}"
-        return Update(f"test build {commit[:7]}", url, _size(url), TESTING)
+        return _signed(Update(f"test build {commit[:7]}", url, _size(url), TESTING), commit)
     try:
         # .../releases/latest redirects to .../releases/tag/v1.2.3
         with _get(f"https://github.com/{REPO}/releases/latest", method="HEAD") as r:
@@ -158,7 +175,7 @@ def check(channel: str) -> Optional[Update]:
     size = _size(url)
     if not size:                            # the release has no file for this system (yet)
         return None
-    return Update(tag.lstrip("vV"), url, size, STABLE)
+    return _signed(Update(tag.lstrip("vV"), url, size, STABLE), tag.lstrip("vV"))
 
 
 def download(update: Update, progress: Optional[Callable[[int, int], None]] = None) -> Path:
@@ -183,6 +200,11 @@ def download(update: Update, progress: Optional[Callable[[int, int], None]] = No
     if update.size and got != update.size:
         part.unlink(missing_ok=True)
         raise OSError(f"download incomplete ({got} of {update.size} bytes)")
+    if signing.PUBLIC_KEY or update.sha256:
+        if not update.sha256 or signing.sha256_file(part) != update.sha256:
+            part.unlink(missing_ok=True)
+            raise signing.SignatureError("the downloaded update doesn't match its signature, "
+                                         "so it won't be installed")
     os.replace(part, dest)
     return dest
 

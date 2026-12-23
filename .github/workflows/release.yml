@@ -50,6 +50,11 @@ jobs:
           python tools/stamp_build.py stable ${{ github.sha }}
           python -m custodia.icons build/icons
           python -m PyInstaller --noconfirm --onefile --noconsole --name Custodia --icon build/icons/Custodia.ico --hidden-import pystray._win32 --collect-submodules custodia custodia_app.py
+      - name: Sign the update (the app checks this before installing)
+        if: steps.v.outputs.resume != 'true'
+        run: python tools/sign_release.py ${{ steps.v.outputs.version }} dist/Custodia.exe
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}   # only this step sees it
       - name: Publish the release (Windows part)
         if: steps.v.outputs.resume != 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
@@ -66,7 +71,9 @@ jobs:
             curl -fsSL https://github.com/thaqif0709/custodia/releases/latest/download/install-mac.sh | bash
             ```
             Once installed, Custodia updates itself: it shows a banner when a new version is out.
-          files: dist/Custodia.exe
+          files: |
+            dist/Custodia.exe
+            dist/Custodia.exe.sig
 
   macos:
     needs: windows
@@ -116,8 +123,15 @@ jobs:
           sleep 12
           pgrep -fl Custodia || (cat app.log; exit 1)
           pkill -f Custodia.app || true
+      - name: Sign the update (the app checks this before installing)
+        run: python tools/sign_release.py ${{ needs.windows.outputs.version }} dist/Custodia-macOS.zip
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}   # only this step sees it
       - name: Publish the release (Mac part)
         # only uploads files: editing the release's details from here has been refused
-        run: gh release upload "v${{ needs.windows.outputs.version }}" dist/Custodia-macOS.zip dist/install-mac.sh --clobber --repo "${{ github.repository }}"
+        run: |
+          files=(dist/Custodia-macOS.zip dist/install-mac.sh)
+          if [ -f dist/Custodia-macOS.zip.sig ]; then files+=(dist/Custodia-macOS.zip.sig); fi
+          gh release upload "v${{ needs.windows.outputs.version }}" "${files[@]}" --clobber --repo "${{ github.repository }}"
         env:
           GH_TOKEN: ${{ github.token }}

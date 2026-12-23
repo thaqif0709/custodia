@@ -11,6 +11,8 @@ on:
       - "tools/winlist_test.py"
       - "tools/zipslip_test.py"
       - "tools/iocs_test.py"
+      - "tools/signing_test.py"
+      - "tools/sign_release.py"
       - "tools/spider_windows_sim.py"
       - "requirements.txt"
       - "requirements.lock"
@@ -40,6 +42,8 @@ jobs:
         run: python tools/winlist_test.py
       - name: Spider climbs windows (simulated windows)
         run: python tools/spider_windows_sim.py
+      - name: Signed updates (throwaway key)
+        run: python tools/signing_test.py
       - name: Zip Slip guards
         run: python tools/zipslip_test.py
       - name: Known-malware check
@@ -72,6 +76,10 @@ jobs:
           if (-not $p) { throw "the updated Custodia did not start" }
           $p | Format-Table Id, Path
           Get-Process Custodia -ErrorAction SilentlyContinue | Stop-Process -Force
+      - name: Sign the update (the app checks this before installing)
+        run: python tools/sign_release.py ${{ github.sha }} dist/Custodia.exe
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}   # only this step sees it
       - name: Publish to the "latest build" release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
@@ -79,7 +87,9 @@ jobs:
           name: Custodia latest build
           prerelease: true
           target_commitish: ${{ github.sha }}
-          files: dist/Custodia.exe
+          files: |
+            dist/Custodia.exe
+            dist/Custodia.exe.sig
       - name: Publish the build stamp (the updater compares it)
         run: Set-Content -NoNewline -Path build-windows.txt -Value "${{ github.sha }}"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
