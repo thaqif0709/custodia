@@ -1,0 +1,6 @@
+# Everything the builds install. The exact versions and their fingerprints are in
+# requirements.lock; the builds install with --require-hashes, so a package that changed
+# on PyPI (a poisoned release) is refused. Regenerate with:
+#   uv pip compile requirements-build.in --universal --python-version 3.12 --generate-hashes -o requirements.lock
+-r requirements.txt
+pyinstaller

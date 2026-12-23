@@ -4,3 +4,4 @@ pillow>=10.0      # draws the tray icon
 # Optional: exact GPU usage + VRAM on NVIDIA cards. Without it, Windows GPU counters are used.
 nvidia-ml-py>=12.0
 certifi>=2024.2    # trusted certificates for update checks (the Mac app has none of its own)
+cryptography>=44.0  # checks the signature on each update before it is installed
