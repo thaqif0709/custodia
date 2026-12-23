@@ -832,6 +832,8 @@ class CustodiaWidget:
         self.tray = tray.start(self) if self.cfg.get("tray", True) else None
         if updater.supported():
             self.root.after(45_000, self._auto_update_check)
+        if sys.platform == "darwin":
+            self.root.after(90_000, self._auto_definitions)
         self._hint_shown = False
         if self.cfg.get("mascot", True):
             self._start_mascot()
@@ -1809,6 +1811,19 @@ class CustodiaWidget:
                 old.destroy()
         except tk.TclError:
             pass
+
+    def _auto_definitions(self):
+        """Mac: keep ClamAV's virus definitions current, as Defender does by itself on
+        Windows. Checks every few hours and updates once they are a day old."""
+        self.root.after(3 * 3600 * 1000, self._auto_definitions)
+        try:
+            from custodia import clamav
+        except Exception:
+            return
+        age = clamav.definitions_age_days()
+        if age is None or age < 1 or self.scanner.busy:
+            return
+        clamav.update_quietly(lambda code: self.ui(self.security.refresh_now))
 
     def _auto_update_check(self):
         if self.cfg.get("auto_update_check", True):

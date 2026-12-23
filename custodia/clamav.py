@@ -40,12 +40,58 @@ def has_definitions() -> bool:
     return any(DB_DIR.glob("daily.c[lv]d")) or any(DB_DIR.glob("main.c[lv]d"))
 
 
+CHECKED = DB_DIR / "last-check"   # touched whenever freshclam got through to the server
+_UPDATE_LOCK = threading.Lock()    # one freshclam at a time (the scan's and the daily one)
+
+
 def definitions_age_days() -> Optional[int]:
+    """Days since the definitions were last known to be current. freshclam leaves the files
+    alone when there is nothing new, so their date alone made current definitions look old;
+    a successful check counts too."""
     files = list(DB_DIR.glob("daily.c[lv]d"))
     if not files:
         return None
     newest = max(f.stat().st_mtime for f in files)
+    try:
+        newest = max(newest, CHECKED.stat().st_mtime)
+    except OSError:
+        pass
     return max(0, int((time.time() - newest) // 86400))
+
+
+def _mark_checked(code: int) -> None:
+    if code in (0, 1):                 # 0 = updated, 1 = already up to date
+        try:
+            CHECKED.touch()
+        except OSError:
+            pass
+
+
+def update_quietly(on_done=None) -> bool:
+    """Bring the definitions up to date in the background, without a scan or any window.
+    Only when there are definitions already (the first download is ~300 MB and happens
+    before the first scan). Returns False when it didn't start."""
+    exe = find("freshclam")
+    if not exe or not has_definitions() or _UPDATE_LOCK.locked():
+        return False
+
+    def work():
+        code = -1
+        if _UPDATE_LOCK.acquire(blocking=False):
+            try:
+                conf = _freshclam_conf()
+                code = subprocess.run([exe, f"--config-file={conf}", f"--datadir={DB_DIR}",
+                                       "--stdout"], stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=1800).returncode
+            except (OSError, subprocess.SubprocessError):
+                code = -1
+            finally:
+                _mark_checked(code)
+                _UPDATE_LOCK.release()
+        if on_done:
+            on_done(code)
+    threading.Thread(target=work, daemon=True, name="clamav-update").start()
+    return True
 
 
 def _freshclam_conf() -> Path:
@@ -185,8 +231,11 @@ class ClamScanner:
         def line(t):
             lines.append(t)
             self.events.put(ScanEvent("line", t))
-        return self._exec([self.freshclam, f"--config-file={conf}", f"--datadir={DB_DIR}",
-                           "--stdout"], line)
+        with _UPDATE_LOCK:                 # waits for a background update to finish
+            code = self._exec([self.freshclam, f"--config-file={conf}", f"--datadir={DB_DIR}",
+                               "--stdout"], line)
+        _mark_checked(code)
+        return code
 
     def _run(self, kind, path):
         started = time.time()
