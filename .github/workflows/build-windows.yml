@@ -12,6 +12,7 @@ on:
       - "tools/zipslip_test.py"
       - "tools/iocs_test.py"
       - "tools/signing_test.py"
+      - "tools/autoruns_test.py"
       - "tools/sign_release.py"
       - "tools/spider_windows_sim.py"
       - "requirements.txt"
@@ -42,6 +43,8 @@ jobs:
         run: python tools/winlist_test.py
       - name: Spider climbs windows (simulated windows)
         run: python tools/spider_windows_sim.py
+      - name: Start-up watcher (real start-up places)
+        run: python tools/autoruns_test.py
       - name: Signed updates (throwaway key)
         run: python tools/signing_test.py
       - name: Zip Slip guards

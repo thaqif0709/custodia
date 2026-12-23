@@ -15,7 +15,7 @@ import psutil
 
 from custodia import __version__, config, history, notify, scanner, security, startup, tray, updater
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
-from custodia import archives, iocs
+from custodia import archives, autoruns, iocs
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
 from custodia import characters, glassui, macmenu, macos, themes
@@ -837,6 +837,9 @@ class CustodiaWidget:
             self.root.after(90_000, self._auto_definitions)
         if sys.platform in ("win32", "darwin"):
             self.root.after(180_000, self._auto_malware_check)
+        self._startup_busy = False
+        if autoruns.supported():
+            self.root.after(60_000, self._startup_tick)
         self._hint_shown = False
         if self.cfg.get("mascot", True):
             self._start_mascot()
@@ -912,6 +915,10 @@ class CustodiaWidget:
         m.add_command(label="Check for known malware\u2026",
                       command=lambda: self._malware_check(manual=True),
                       state="normal" if sys.platform in ("win32", "darwin") else "disabled")
+        self.startup_watch_var = tk.BooleanVar(value=bool(self.cfg.get("watch_startup", True)))
+        m.add_checkbutton(label="Watch start-up items", variable=self.startup_watch_var,
+                          command=self._toggle_startup_watch,
+                          state="normal" if autoruns.supported() else "disabled")
         m.add_command(label="Update virus definitions",
                       command=lambda: self._start_scan(scanner.UPDATE), state=state)
         m.add_command(label="Cancel running scan", command=self.scanner.cancel, state=state)
@@ -1872,6 +1879,95 @@ class CustodiaWidget:
                 old.destroy()
         except tk.TclError:
             pass
+
+    # ---------- start-up watcher ----------
+    STARTUP_EVERY = 120_000 if sys.platform == "darwin" else 300_000   # Windows asks Task Scheduler
+
+    def _toggle_startup_watch(self):
+        self.cfg["watch_startup"] = bool(self.startup_watch_var.get())
+        config.save(self.cfg)
+
+    def _startup_tick(self):
+        self.root.after(self.STARTUP_EVERY, self._startup_tick)
+        if not self.cfg.get("watch_startup", True) or self._startup_busy:
+            return
+        self._startup_busy = True
+
+        def work():
+            try:
+                new, items, first = autoruns.check()
+            except Exception:              # never let the watcher take the widget down
+                new, items, first = [], [], False
+            self.ui(lambda: self._startup_checked(new, items, first))
+        threading.Thread(target=work, daemon=True, name="startup-watch").start()
+
+    def _startup_checked(self, new, items, first):
+        if first:
+            self._startup_busy = False
+            history.add("startup", history.CLEAN,
+                        text=f"Watching {len(items)} start-up items from now on")
+            self._history_changed()
+            return
+        if not new:
+            self._startup_busy = False
+            return
+        try:
+            for item in new:
+                self._startup_alert(item)
+        finally:
+            self._startup_busy = False
+
+    def _startup_alert(self, item):
+        """One new start-up item: ask, then keep it, turn it off or show where it is."""
+        if self.mascot is not None:
+            self.mascot.alarm("New start-up item!", 8)
+        notify.toast("New start-up item", f"{item.name}\nSomething set itself to start "
+                     "automatically.")
+        self.status.config(text=f"New start-up item: {item.name}", fg=WARN)
+        expected = self._dialog(
+            messagebox.askyesno, "Custodia - new start-up item",
+            "Something new will now start automatically:\n\n"
+            f"{item.describe()}\n\n"
+            "Did you just install or set up something that would do this?\n\n"
+            "Yes: keep it (it won't be asked about again).\n"
+            "No: Custodia helps you turn it off.")
+        if expected:
+            autoruns.keep([item])
+            history.add("startup", history.CLEAN, target=item.where,
+                        text=f"New start-up item kept: {item.name}")
+            self._history_changed()
+            self.status.config(text=f"\u2713 Kept start-up item: {item.name}", fg=GOOD)
+            return
+        done = None
+        if item.can_turn_off:
+            if self._dialog(messagebox.askyesno, "Custodia - turn it off?",
+                            f"Turn off {item.name}?\n\nIt will no longer start on its own. "
+                            "Custodia keeps a copy in its Quarantine folder, so it can be "
+                            "put back if it turns out to be needed."):
+                try:
+                    done = autoruns.turn_off(item)
+                except OSError as ex:
+                    self._dialog(messagebox.showwarning, "Custodia",
+                                 f"Couldn't turn off {item.name}: {ex}")
+        else:
+            self._dialog(messagebox.showwarning, "Custodia - system-wide item",
+                         f"{item.name} is set up for the whole computer, so changing it "
+                         "needs an administrator. Custodia will show you where it is.\n\n"
+                         "If you don't know what it is: run a full scan, and ask someone "
+                         "you trust before removing it.")
+        if done is None:
+            autoruns.reveal(item)
+        autoruns.keep([item])             # decided: don't ask again about this one
+        if done:
+            history.add("startup", history.REMOVED, target=item.where,
+                        text=f"Turned off start-up item {item.name}: {done}")
+            self.status.config(text=f"Turned off start-up item: {item.name}", fg=GOOD)
+        else:
+            history.add("startup", history.THREATS, threats=1, target=item.where,
+                        text=f"Unexpected start-up item left in place: {item.name} "
+                        f"(runs {item.runs[:120]})")
+            self.status.config(text=f"Unexpected start-up item: {item.name}", fg=BAD)
+        self._history_changed()
 
     # ---------- known-malware check ----------
     def _auto_malware_check(self):

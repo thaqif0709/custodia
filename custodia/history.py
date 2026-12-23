@@ -26,7 +26,8 @@ CANCELLED = "cancelled"
 UPDATED = "updated"
 
 KINDS = {"quick": "Quick scan", "full": "Full scan", "custom": "Custom scan",
-         "download": "Download", "update": "Definitions", "malware": "Malware check"}
+         "download": "Download", "update": "Definitions", "malware": "Malware check",
+         "startup": "Start-up item"}
 
 
 def path() -> Path:
