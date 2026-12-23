@@ -10,6 +10,7 @@ on:
       - "tools/update_swap_test.py"
       - "tools/winlist_test.py"
       - "tools/zipslip_test.py"
+      - "tools/iocs_test.py"
       - "tools/spider_windows_sim.py"
       - "requirements.txt"
       - ".github/workflows/build-windows.yml"
@@ -36,6 +37,8 @@ jobs:
         run: python tools/spider_windows_sim.py
       - name: Zip Slip guards
         run: python tools/zipslip_test.py
+      - name: Known-malware check
+        run: python tools/iocs_test.py
       - name: Make icons
         run: python -m custodia.icons build/icons
       - name: Stamp the build (test channel)

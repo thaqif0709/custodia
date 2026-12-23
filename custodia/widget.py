@@ -15,7 +15,7 @@ import psutil
 
 from custodia import __version__, config, history, notify, scanner, security, startup, tray, updater
 from custodia.downloads import DownloadsWatcher, default_downloads_dir
-from custodia import archives
+from custodia import archives, iocs
 from custodia.glassui import GlassPanel, linespace, measure, round_rect
 from custodia.gpu import GpuMonitor
 from custodia import characters, glassui, macmenu, macos, themes
@@ -835,6 +835,8 @@ class CustodiaWidget:
             self.root.after(45_000, self._auto_update_check)
         if sys.platform == "darwin":
             self.root.after(90_000, self._auto_definitions)
+        if sys.platform in ("win32", "darwin"):
+            self.root.after(180_000, self._auto_malware_check)
         self._hint_shown = False
         if self.cfg.get("mascot", True):
             self._start_mascot()
@@ -907,6 +909,9 @@ class CustodiaWidget:
         m.add_command(label="Full scan…", command=self._full_scan, state=state)
         m.add_command(label="Scan a file…", command=self._scan_file, state=state)
         m.add_command(label="Scan a folder…", command=self._scan_folder, state=state)
+        m.add_command(label="Check for known malware\u2026",
+                      command=lambda: self._malware_check(manual=True),
+                      state="normal" if sys.platform in ("win32", "darwin") else "disabled")
         m.add_command(label="Update virus definitions",
                       command=lambda: self._start_scan(scanner.UPDATE), state=state)
         m.add_command(label="Cancel running scan", command=self.scanner.cancel, state=state)
@@ -1609,12 +1614,34 @@ class CustodiaWidget:
         """After the virus scan: a zip or tar (also zip-based files such as .jar, .apk and
         PyTorch/Keras models) must not unpack anything outside its folder (Zip Slip)."""
         def work():
+            known = iocs.check_download(path)
+            if known is not None:
+                self.ui(lambda: self._known_malware_download(path, name, known))
+                return
             try:
                 bad = archives.unsafe_entries(path)
             except OSError:
                 bad = []                      # damaged: the unpacker will refuse it anyway
             self.ui(lambda: self._archive_checked(path, name, bad))
         threading.Thread(target=work, daemon=True, name="zip-slip-check").start()
+
+    def _known_malware_download(self, path, name, f):
+        text = f"Known malware in downloads: {name} ({f.family})"
+        history.add("download", history.THREATS, target=path, threats=1, text=text)
+        self._history_changed()
+        self.status.config(text=text, fg=BAD)
+        self.shield.config(fg=BAD)
+        if self.mascot is not None:
+            self.mascot.alarm("Dangerous download!", 10)
+        notify.toast("Known malware downloaded", f"{name}\n{f.family}. Don't open it.")
+        self.cfg["last_scan"] = {"time": dt.datetime.now().isoformat(timespec="seconds"),
+                                 "result": text, "ok": False, "threats": 1}
+        config.save(self.cfg)
+        how = ("its fingerprint matches the known malware file" if f.confirmed else
+               "its name matches a file this malware uses")
+        self._dialog(messagebox.showwarning, "Custodia - known malware",
+                     f"{name}\n\nThis looks like {f.family}: {how}. "
+                     "Don't open or run it; delete it.")
 
     def _archive_checked(self, path, name, bad):
         if not bad:
@@ -1845,6 +1872,74 @@ class CustodiaWidget:
                 old.destroy()
         except tk.TclError:
             pass
+
+    # ---------- known-malware check ----------
+    def _auto_malware_check(self):
+        """Once a day, quietly: only a finding is shown."""
+        self.root.after(24 * 3600 * 1000, self._auto_malware_check)
+        self._malware_check(manual=False)
+
+    def _malware_check(self, manual=True):
+        if getattr(self, "_malware_running", False):
+            return
+        self._malware_running = True
+        started = time.time()
+        if manual:
+            self.status.config(text="Checking for known malware\u2026", fg=TEXT)
+
+        def work():
+            try:
+                found, err = iocs.scan(), None
+            except Exception as ex:       # never let the check take the widget down
+                found, err = [], ex
+            self.ui(lambda: self._malware_checked(found, err, manual, time.time() - started))
+        threading.Thread(target=work, daemon=True, name="malware-check").start()
+
+    def _malware_checked(self, found, err, manual, duration):
+        self._malware_running = False
+        known = ", ".join(iocs.families())
+        if err is not None:
+            history.add("malware", history.FAILED, duration=duration, text=f"Check failed: {err}")
+            self._history_changed()
+            if manual:
+                self.status.config(text=f"Malware check failed: {err}", fg=WARN)
+            return
+        if not found:
+            if manual:
+                history.add("malware", history.CLEAN, duration=duration,
+                            text="No sign of known malware")
+                self._history_changed()
+                self.status.config(text="\u2713 No sign of known malware", fg=GOOD)
+                self._dialog(messagebox.showinfo, "Custodia - malware check",
+                             "No sign of known malware.\n\n"
+                             f"Checked for: {known} (list of {iocs.LIST_DATE}).\n\n"
+                             "This looks for traces these families leave behind. It doesn't "
+                             "prove the computer is clean and doesn't replace the virus scan.")
+            return
+        lines = "\n".join(f.describe() for f in found[:8])
+        if len(found) > 8:
+            lines += f"\n... and {len(found) - 8} more"
+        fams = sorted({f.family for f in found})
+        text = "Known malware traces found: " + ", ".join(fams)
+        history.add("malware", history.THREATS, threats=len(found), duration=duration,
+                    text=f"Known malware traces found: {found[0].describe()}"
+                    + (f" (+{len(found) - 1} more)" if len(found) > 1 else ""))
+        self._history_changed()
+        self.status.config(text=text, fg=BAD)
+        self.shield.config(fg=BAD)
+        if self.mascot is not None:
+            self.mascot.alarm("Malware traces found!", 10)
+        notify.toast("Known malware traces found", ", ".join(fams))
+        self.cfg["last_scan"] = {"time": dt.datetime.now().isoformat(timespec="seconds"),
+                                 "result": text, "ok": False, "threats": len(found)}
+        config.save(self.cfg)
+        self._dialog(messagebox.showwarning, "Custodia - known malware found",
+                     f"{text}\n\n{lines}\n\n"
+                     "What to do: disconnect from the internet, don't sign in to anything on "
+                     "this computer, and from another device change your important passwords "
+                     "(email, banking, Apple/Microsoft account). Then remove the malware, "
+                     "ideally by reinstalling the system, or get help from someone you trust. "
+                     "Run a full virus scan too.")
 
     def _auto_definitions(self):
         """Mac: keep ClamAV's virus definitions current, as Defender does by itself on
