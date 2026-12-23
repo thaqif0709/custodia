@@ -48,7 +48,7 @@ elif sys.platform == "win32":
     sub = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
     def write(prog):
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_SET_VALUE) as k:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, "CustodiaWatcherTest", 0, winreg.REG_SZ, prog)
     write(r"C:\Temp\first-program.exe")
     key = f"reg:HKCU\\{sub}\\CustodiaWatcherTest"
